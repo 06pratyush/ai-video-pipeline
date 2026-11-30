@@ -77,6 +77,23 @@ class ComfyClient:
         except requests.RequestException:
             pass
 
+    def object_info(self, timeout_s: float = 60) -> dict:
+        """Every node class this ComfyUI knows, keyed by class_type.
+
+        Used to check a server can actually run our workflows *before* a stage starts. A
+        rented GPU with no custom nodes installed used to fail inside :meth:`wait`, with
+        whatever ComfyUI happened to say about a node it had never heard of.
+        """
+        r = self.http.get(f"{self.url}/object_info", timeout=timeout_s)
+        r.raise_for_status()
+        return r.json()
+
+    @staticmethod
+    def missing_classes(wf: dict, info) -> list[str]:
+        """Node classes a workflow needs that this server does not have."""
+        return sorted({n["class_type"] for n in wf.values() if isinstance(n, dict)
+                       and "class_type" in n} - set(info))
+
     # -- inputs ---------------------------------------------------------------------
     def upload(self, path: str | Path, kind: str = "image") -> str:
         """Upload a local file into ComfyUI's input folder; returns the name to reference.
