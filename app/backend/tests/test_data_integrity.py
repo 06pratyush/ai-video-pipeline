@@ -159,6 +159,83 @@ def test_cancellation_is_observed_across_sessions():
     assert not FAIL, _failures()
 
 
+def test_characters_and_cast_round_trip_through_the_api():
+    """The app had nowhere to declare a character, so reference keyframes were unreachable.
+
+    A character key becomes a file name on disk (refs/<key>.png). The render path drops a
+    bad one, but dropping it there loses a character with no message, so the route refuses
+    it instead and says which name is wrong.
+    """
+    from fastapi.testclient import TestClient
+    from app.backend.main import app
+
+    with TestClient(app) as client:
+        made = client.post("/projects/", json={
+            "name": "ark", "topic": "flood", "script": "Rain fell. The boat rose."})
+        check("project creates", made.status_code == 200, made.text[:160])
+        project = made.json()
+        check("a new project has no characters", project.get("characters") == {},
+              repr(project.get("characters")))
+
+        people = {"noah": {"description": "an old man, white beard, brown robe", "seed": 11},
+                  "ark": {"description": "a great wooden boat", "seed": 24}}
+        saved = client.patch(f"/projects/{project['id']}", json={"characters": people})
+        check("characters save", saved.status_code == 200, saved.text[:160])
+        check("characters come back as objects", saved.json().get("characters") == people,
+              repr(saved.json().get("characters")))
+        again = client.get(f"/projects/{project['id']}").json()
+        check("characters survive a reload", again.get("characters") == people,
+              repr(again.get("characters")))
+
+        bad = client.patch(f"/projects/{project['id']}",
+                           json={"characters": {"../escape": {"description": "no"}}})
+        check("a path-like character name is refused", bad.status_code == 400,
+              f"{bad.status_code}: {bad.text[:120]}")
+        check("the refusal names the offending key", "../escape" in bad.text, bad.text[:160])
+        kept = client.get(f"/projects/{project['id']}").json()
+        check("a refused write changes nothing", kept.get("characters") == people,
+              repr(kept.get("characters")))
+
+        # A scene can say who is in frame and what moves, which the app could not express.
+        db = SessionLocal()
+        try:
+            db.add(Scene(project_id=project["id"], index=0, prompt="{noah} beside {ark}"))
+            db.commit()
+        finally:
+            db.close()
+        rows = client.get(f"/projects/{project['id']}/scenes").json()
+        check("a scene reports an empty cast", rows and rows[0].get("cast") == [],
+              repr(rows[0] if rows else None))
+        patched = client.patch(
+            f"/projects/{project['id']}/scenes/{rows[0]['id']}",
+            json={"cast": ["noah", "ark"], "motion_prompt": "the door swings closed"})
+        check("cast saves", patched.status_code == 200, patched.text[:160])
+        check("cast comes back as a list", patched.json().get("cast") == ["noah", "ark"],
+              repr(patched.json().get("cast")))
+        check("motion_prompt saves",
+              patched.json().get("motion_prompt") == "the door swings closed",
+              repr(patched.json().get("motion_prompt")))
+
+        # And the render path now sees all of it: declared characters mean a
+        # reference-capable engine instead of the independent-scene fallback.
+        from app.backend.services import project_spec
+        db = SessionLocal()
+        try:
+            proj = db.query(Project).filter_by(id=project["id"]).first()
+            scenes = db.query(Scene).filter_by(project_id=project["id"]).all()
+            spec = project_spec.spec_from_project(proj, scenes, {}, {"consistency": "kontext"})
+        finally:
+            db.close()
+        check("the spec sees both characters", set(spec.characters) == {"noah", "ark"},
+              repr(sorted(spec.characters)))
+        check("the scene is cast", spec.scenes[0].cast == ("noah", "ark"),
+              repr(spec.scenes[0].cast))
+        check("the motion prompt reaches the spec",
+              spec.scenes[0].motion == "the door swings closed", spec.scenes[0].motion)
+
+    assert not FAIL, _failures()
+
+
 def test_restore_backs_up_current_state():
     """Restore overwrote live work in place with no way back."""
     from fastapi.testclient import TestClient
@@ -202,12 +279,32 @@ def test_restore_backs_up_current_state():
     assert not FAIL, _failures()
 
 
+# These share one database and one PASS/FAIL list, so they run in a written order rather
+# than in whatever order discovery returns. The order is explicit; the *coverage* is not
+# allowed to be -- a test added to this file and forgotten here would silently never run,
+# which is exactly how test_characters_and_cast_round_trip_through_the_api first behaved.
+#
+# The characters test runs before the two that leave queue items behind. It is the only
+# one that boots the real app through TestClient, which starts the queue worker -- and a
+# worker that starts after test_recover_orphaned_items has deliberately requeued an item
+# will pick that item up and try to render a fixture project.
+ORDER = [
+    "test_characters_and_cast_round_trip_through_the_api",
+    "test_version_num_survives_deletion",
+    "test_project_delete_cascades_versions",
+    "test_recover_orphaned_items",
+    "test_cancellation_is_observed_across_sessions",
+    "test_restore_backs_up_current_state",
+]
+
+
 if __name__ == "__main__":
-    test_version_num_survives_deletion()
-    test_project_delete_cascades_versions()
-    test_recover_orphaned_items()
-    test_cancellation_is_observed_across_sessions()
-    test_restore_backs_up_current_state()
+    missing = sorted({n for n, f in list(globals().items())
+                      if n.startswith("test_") and callable(f)} - set(ORDER))
+    if missing:
+        raise SystemExit("test(s) defined but never run: " + ", ".join(missing))
+    for _name in ORDER:
+        globals()[_name]()
     print(f"\n{len(PASS)} passed, {len(FAIL)} failed")
     if FAIL:
         print("FAILED: " + ", ".join(FAIL))
