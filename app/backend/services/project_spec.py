@@ -47,8 +47,8 @@ def characters_of(project: Project) -> dict[str, CharacterSpec]:
     return out
 
 
-def scene_specs(scenes: Sequence[Scene], characters: Mapping[str, CharacterSpec]
-                ) -> tuple[SceneSpec, ...]:
+def scene_specs(scenes: Sequence[Scene], characters: Mapping[str, CharacterSpec],
+                narration_lines: Sequence[str] = ()) -> tuple[SceneSpec, ...]:
     out = []
     for i, s in enumerate(scenes, 1):
         composition = s.prompt or s.motion_prompt or ""
@@ -59,7 +59,7 @@ def scene_specs(scenes: Sequence[Scene], characters: Mapping[str, CharacterSpec]
         seed = int(s.seed) if s.seed is not None else 1000 + i
         out.append(SceneSpec(
             index=i,
-            narration="",            # the app narrates the whole script, not line by line
+            narration=(narration_lines[i - 1] if i <= len(narration_lines) else ""),
             composition=composition,
             motion=motion,
             cast=cast,
@@ -72,7 +72,8 @@ def scene_specs(scenes: Sequence[Scene], characters: Mapping[str, CharacterSpec]
 def spec_from_project(project: Project, scenes: Sequence[Scene], skill: Mapping | None,
                       render_opts: Mapping | None = None,
                       *, free_vram_mb: int | None = None,
-                      backend: BackendSpec | None = None) -> RenderSpec:
+                      backend: BackendSpec | None = None,
+                      narration_lines: Sequence[str] = ()) -> RenderSpec:
     """Build the RenderSpec for one app render."""
     skill = dict(skill or {})
     opts = dict(render_opts or {})
@@ -97,7 +98,7 @@ def spec_from_project(project: Project, scenes: Sequence[Scene], skill: Mapping 
         style=skill.get("style_suffix", "") or "",
         aspect_ratio=aspect,
         characters=characters,
-        scenes=scene_specs(scenes, characters),
+        scenes=scene_specs(scenes, characters, narration_lines),
         keyframe_engine=engine,
         clip=ClipSettings(max_seconds=pacing),
         voice=(skill.get("voice") or project.voice or "af_sarah"),

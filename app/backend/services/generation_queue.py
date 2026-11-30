@@ -83,6 +83,18 @@ def cancel(queue_item_id: str):
         db.close()
 
 
+def _free_torch():
+    """Drop whatever a finished torch stage left on the card before the next one loads."""
+    try:
+        import gc
+        import torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+
+
 class _Cancelled(Exception):
     """Raised inside the pipeline to unwind cleanly when the user cancels a running job."""
 
@@ -183,9 +195,8 @@ def _run_pipeline(queue_item_id: str, project_id: str):
 
         base_dir = Path("app/projects") / project_id
         audio_dir = base_dir / "audio"
-        scenes_dir = base_dir / "scenes"
         final_dir = base_dir / "final"
-        for d in (audio_dir, scenes_dir, final_dir):
+        for d in (audio_dir, final_dir):
             d.mkdir(parents=True, exist_ok=True)
 
         # Projects are created with an empty script (the user writes it in the editor).
@@ -231,9 +242,25 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                 db.add(Scene(project_id=project_id, index=i, prompt=p))
         db.commit()
 
-        # ── Step 3: Generate audio ────────────────────────────────────
+        # ── Step 3: Narrate one line per scene ────────────────────────
+        # The app used to speak the whole script in a single pass. That is why its scenes
+        # could not be cut to the voice or captioned on the word: there was no per-scene
+        # line to time anything against. The script is split on sentence boundaries into
+        # one line per scene, exactly as a story file has always been written by hand.
         _emit(project_id, "audio", 0.2, "running", "Generating voice audio...")
+        from app.backend.pipeline import stages, story_edit
         from app.backend.pipeline.kokoro_tts import KokoroTTSClient
+
+        scene_rows = (db.query(Scene).filter_by(project_id=project_id)
+                      .order_by(Scene.index).all())
+        ws = stages.Workspace(base_dir)
+        ws.mkdirs()
+        narration_lines = story_edit.split_narration(narration, len(scene_rows))
+        if not narration_lines:
+            raise RuntimeError("This project's script has no words to narrate.")
+        # A script shorter than the scene count yields fewer lines; render that many.
+        scene_rows = scene_rows[:len(narration_lines)]
+
         # Skill voice takes precedence; fall back to project voice, then default
         effective_voice = (
             (skill_data.get("voice") if skill_data else None)
@@ -241,11 +268,35 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             or "af_sarah"
         )
         effective_speed = float(skill_data.get("voice_speed", 1.0)) if skill_data else 1.0
-        tts = KokoroTTSClient(voice=effective_voice, speed=effective_speed)
-        audio_path = str(audio_dir / "narration.wav")
-        audio_path, audio_duration = tts.generate(narration, audio_path)
+        tts = KokoroTTSClient(voice=effective_voice, speed=effective_speed,
+                              lang="b" if effective_voice.startswith("b") else "a")
+        durations: list[float] = []
+        for i, line in enumerate(narration_lines, 1):
+            _, dur = tts.generate(line, str(ws.audio(i)))
+            durations.append(round(dur, 3))
+            _emit(project_id, "audio", 0.2 + 0.04 * i / len(narration_lines), "running",
+                  f"Narrating line {i}/{len(narration_lines)}...")
+        (base_dir / "audio" / "durations.json").write_text(_json.dumps(durations))
+        audio_duration = sum(durations)
         project.audio_duration = audio_duration
         db.commit()
+        tts = None
+        _free_torch()   # Kokoro leaves the card before anything else is loaded onto it
+
+        # Word timings, so captions land on the spoken word rather than on a guess.
+        heard: list = []
+        try:
+            from app.backend.pipeline import whisper_client
+            if whisper_client.is_available():
+                heard = [whisper_client.word_timestamps(str(ws.audio(i)), "small.en")
+                         for i in range(1, len(durations) + 1)]
+                (base_dir / "audio" / "words.json").write_text(_json.dumps(heard))
+                _free_torch()
+            else:
+                print("[QUEUE] faster-whisper not installed; captions timed by word length")
+        except Exception as e:  # noqa: BLE001 - captions degrade, the render carries on
+            print(f"[QUEUE] Word timing failed ({e}); captions timed by word length")
+            heard = []
 
         # ── Step 3b: Generate background music (optional) ─────────────
         music_path: str | None = None
@@ -264,7 +315,6 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         # Both surfaces now call app.backend.pipeline.stages.
         import shutil as _shutil
 
-        from app.backend.pipeline import stages
         from app.backend.services import comfyui_manager, compute_backend, generation_cache
         from app.backend.services import project_spec, vram_manager
 
@@ -281,12 +331,11 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         free_vram = vram_manager.get_free_vram_mb() if backend.kind == "local" else None
 
         skill_resolution = (skill_data.get("resolution", "1080p") if skill_data else "1080p")
-        scenes = db.query(Scene).filter_by(project_id=project_id).order_by(Scene.index).all()
+        scenes = scene_rows
 
         spec = project_spec.spec_from_project(project, scenes, skill_data, render_opts,
-                                              free_vram_mb=free_vram, backend=backend)
-        ws = stages.Workspace(base_dir)
-        ws.mkdirs()
+                                              free_vram_mb=free_vram, backend=backend,
+                                              narration_lines=narration_lines)
 
         model_id, routing_warning = vram_manager.route_video_model("wan2.2-ti2v-5b", free_vram)
         if routing_warning:
@@ -353,11 +402,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             _emit(project_id, "scene_0", 0.29, "running",
                   f"Rendering on {backend.label} ({backend.comfyui_url})")
 
-        # The app narrates the whole script in one pass, so every scene gets an equal share
-        # of it. (Per-line narration, as the CLI does, is a later change.)
-        durations = [audio_duration / max(len(scenes), 1)] * len(scenes)
         video_clips: list[str] = []
-        gpu_smoothed = False
         if comfy_ready:
             try:
                 sheets = stages.ensure_sheets(spec, ws, hooks)
@@ -367,7 +412,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                 video_clips = [str(p) for p in clips.values() if Path(p).exists()]
                 smoothed = stages.ensure_smooth(spec, ws, hooks)
                 if smoothed and len(smoothed) == len(video_clips):
-                    video_clips, gpu_smoothed = [str(p) for p in smoothed.values()], True
+                    video_clips = [str(p) for p in smoothed.values()]
             except stages.Cancelled:
                 raise _Cancelled()
             except Exception as e:  # noqa: BLE001
@@ -379,14 +424,15 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         if not video_clips:
             video_clips = [str(ws.clip(i)) for i in by_index if ws.clip(i).exists()]
 
-        # ── Step 5: Merge clips ───────────────────────────────────────
+        # ── Step 5: Score it ──────────────────────────────────────────
         _abort_if_cancelled(queue_item_id)
 
         if not video_clips:
             raise RuntimeError("No video clips generated")
 
-        want_interp = render_opts.get("interpolation", True)
-        want_upscale = render_opts.get("upscaling", False)
+        # Interpolation and upscaling are no longer decided here: they reached the spec
+        # through spec_from_project and were applied by ensure_smooth on the GPU, so the
+        # CPU fallbacks this step used to run after the fact are gone with the old path.
         # ── v2: background music on the GPU (ACE-Step), MusicGen as fallback ──
         if want_music:
             _emit(project_id, "music", 0.75, "running", "Generating background music...")
@@ -410,84 +456,28 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                 except Exception as e2:
                     print(f"[QUEUE] Music generation failed (non-fatal): {e2}")
 
-        _emit(project_id, "merging", 0.76, "running", "Merging clips...")
-        from app.backend.pipeline.ffmpeg_merger import (
-            concatenate_clips, merge_video_audio, merge_with_background_music,
-            convert_aspect_ratio, apply_post_processing_chain, add_subtitles,
-        )
-        import shutil
+        # ── Step 6: the edit, on the path the CLI also uses ──────────
+        # This was six serial encodes -- concatenate, interpolate, merge, convert aspect
+        # ratio, post-process, burn subtitles -- each a full H.264 pass over an already
+        # degraded 480p source. The last five were always expressible as one filter graph,
+        # and pipeline/edit.py is that graph. It also brings the CLI's slot timeline and
+        # word-synced captions, which the app never had.
+        _emit(project_id, "merging", 0.76, "running", "Cutting the film...")
+        from app.backend.pipeline import edit as edit_stage
 
-        if len(video_clips) > 1:
-            concat_path = str(scenes_dir / "concat.mp4")
-            source_video = concatenate_clips(video_clips, concat_path)
-        else:
-            source_video = video_clips[0]
-
-        # ── Step 5b: CPU frame interpolation fallback ─────────────────
-        if want_interp and not gpu_smoothed:
-            _emit(project_id, "interpolating", 0.77, "running", "Interpolating to 30fps...")
-            try:
-                from app.backend.pipeline.rife_client import interpolate_to_fps
-                interp_path = str(scenes_dir / "interpolated.mp4")
-                source_video = interpolate_to_fps(source_video, interp_path, 30)
-            except Exception as e:
-                print(f"[QUEUE] Interpolation failed (non-fatal): {e}")
-
-        # ── Step 5c: Merge video + audio (with optional music) ────────
-        _emit(project_id, "merging", 0.79, "running", "Merging audio...")
-        merged_path = str(final_dir / "merged.mp4")
-        if music_path and Path(music_path).exists():
-            merge_with_background_music(source_video, audio_path, music_path, merged_path, audio_duration)
-        else:
-            merge_video_audio(source_video, audio_path, merged_path, audio_duration)
-
-        # ── Step 5d: Upscaling (optional) ─────────────────────────────
-        if want_upscale and not gpu_smoothed:  # already upscaled on the GPU with ESRGAN
-            _emit(project_id, "upscaling", 0.82, "running", "Upscaling to 1080p...")
-            try:
-                from app.backend.pipeline.esrgan_client import upscale_2x
-                upscaled_path = str(final_dir / "upscaled.mp4")
-                merged_path = upscale_2x(merged_path, upscaled_path)
-            except Exception as e:
-                print(f"[QUEUE] Upscaling failed (non-fatal): {e}")
-
-        # ── Step 5e: Aspect ratio + resolution ────────────────────────
-        aspect = skill_data.get("aspect_ratio", "16:9") if skill_data else "16:9"
-        resolution = skill_data.get("resolution", "1080p") if skill_data else "1080p"
-        aspect_path = str(final_dir / "aspect.mp4")
-        convert_aspect_ratio(merged_path, aspect_path, aspect, resolution)
-
-        # ── Step 5f: Post-processing chain (color grade, etc.) ────────
-        post_effects: list[str] = skill_data.get("post_processing", []) if skill_data else []
-        pp_path = str(final_dir / "postprocessed.mp4")
-        if post_effects:
-            _emit(project_id, "post_processing", 0.88, "running", "Applying post-processing...")
-            apply_post_processing_chain(aspect_path, pp_path, post_effects)
-        else:
-            shutil.copy2(aspect_path, pp_path)
-
-        # ── Step 5g: Subtitles (optional) ─────────────────────────────
         want_subtitles = render_opts.get("subtitles", False)
         if not want_subtitles and skill_data:
             want_subtitles = skill_data.get("subtitles", False)
 
-        final_path = str(final_dir / "final.mp4")
-        if want_subtitles:
-            _emit(project_id, "subtitles", 0.93, "running", "Generating subtitles...")
-            try:
-                from app.backend.pipeline.whisper_client import transcribe_to_srt_file, is_available
-                if is_available():
-                    srt_path = str(audio_dir / "subtitles.srt")
-                    transcribe_to_srt_file(audio_path, srt_path)
-                    add_subtitles(pp_path, srt_path, final_path)
-                else:
-                    print("[QUEUE] faster-whisper not available, skipping subtitles")
-                    shutil.copy2(pp_path, final_path)
-            except Exception as e:
-                print(f"[QUEUE] Subtitle generation failed (non-fatal): {e}")
-                shutil.copy2(pp_path, final_path)
-        else:
-            shutil.copy2(pp_path, final_path)
+        final_path = str(edit_stage.render_edit(
+            spec, ws, durations,
+            heard=heard or None,
+            hooks=hooks,
+            post=(skill_data.get("post_processing", []) if skill_data else []),
+            dest=final_dir / "final.mp4",
+            music=Path(music_path) if music_path else None,
+            captions=bool(want_subtitles),
+        ))
 
         # Re-check before writing the terminal state: a cancel landing during the
         # merge/post-process stage would otherwise be silently overwritten by 'done'.
