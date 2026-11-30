@@ -81,8 +81,9 @@ def build_workflow(template: dict, prompt: str, width: int, height: int, num_fra
 
 
 class WanVideoClient:
-    def __init__(self, workflow_path: str = DEFAULT_WORKFLOW, comfyui_url: str = COMFYUI_URL):
-        self.comfy = ComfyClient(comfyui_url)
+    def __init__(self, workflow_path: str = DEFAULT_WORKFLOW, comfyui_url: str = COMFYUI_URL,
+                 session=None):
+        self.comfy = ComfyClient(comfyui_url, session)
         self.workflow_template = load_workflow(workflow_path)
         require_nodes(self.workflow_template, "positive", "latent", "sampler", "save",
                       name=workflow_path)

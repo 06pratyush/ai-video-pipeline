@@ -265,17 +265,26 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         import shutil as _shutil
 
         from app.backend.pipeline import stages
-        from app.backend.services import comfyui_manager, generation_cache, project_spec
-        from app.backend.services import vram_manager
+        from app.backend.services import comfyui_manager, compute_backend, generation_cache
+        from app.backend.services import project_spec, vram_manager
+
+        # Where the GPU work runs. Remote is refused loudly rather than run here: see
+        # app/backend/services/compute_backend.py.
+        try:
+            backend = compute_backend.resolve(render_opts.get("compute"))
+        except compute_backend.BackendError as e:
+            raise RuntimeError(f"Remote rendering was asked for but is not usable: {e}")
 
         vram_manager.prepare_for_video(llm_name)   # the LLM leaves the GPU before Wan arrives
-        free_vram = vram_manager.get_free_vram_mb()
+        # This machine's free VRAM only limits which engine fits when this machine is doing
+        # the work. On a remote GPU it would wrongly degrade Kontext to schnell.
+        free_vram = vram_manager.get_free_vram_mb() if backend.kind == "local" else None
 
         skill_resolution = (skill_data.get("resolution", "1080p") if skill_data else "1080p")
         scenes = db.query(Scene).filter_by(project_id=project_id).order_by(Scene.index).all()
 
         spec = project_spec.spec_from_project(project, scenes, skill_data, render_opts,
-                                              free_vram_mb=free_vram)
+                                              free_vram_mb=free_vram, backend=backend)
         ws = stages.Workspace(base_dir)
         ws.mkdirs()
 
@@ -329,11 +338,20 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                       f"Scene {i}/{len(scenes)} — loaded from cache")
 
         comfy_ready = True
-        try:
-            comfyui_manager.start()
-        except Exception as e:  # noqa: BLE001 — no ComfyUI must not look like a crash
-            print(f"[QUEUE] ComfyUI unavailable: {e}")
-            comfy_ready = False
+        if backend.kind == "local":
+            try:
+                comfyui_manager.start()
+            except Exception as e:  # noqa: BLE001 — no ComfyUI must not look like a crash
+                print(f"[QUEUE] ComfyUI unavailable: {e}")
+                comfy_ready = False
+        else:
+            # A rented GPU with no models or no custom nodes on it used to fail deep inside
+            # ComfyClient.wait. Ask once, up front, and say so in one sentence.
+            problems = compute_backend.preflight(backend, session=stages.session(spec))
+            if problems:
+                raise RuntimeError("; ".join(problems))
+            _emit(project_id, "scene_0", 0.29, "running",
+                  f"Rendering on {backend.label} ({backend.comfyui_url})")
 
         # The app narrates the whole script in one pass, so every scene gets an equal share
         # of it. (Per-line narration, as the CLI does, is a later change.)
@@ -376,10 +394,12 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             try:
                 from app.backend.pipeline.music_client import MusicClient
                 from app.backend.pipeline.comfy_client import ComfyClient
-                if not comfy_ready or not ComfyClient().is_up():
-                    raise RuntimeError("ComfyUI is not running")
-                ComfyClient().free()
-                music_path = str(MusicClient().generate(music_mood, audio_duration + 1.0, music_out))
+                comfy = ComfyClient(backend.comfyui_url, stages.session(spec))
+                if not comfy_ready or not comfy.is_up():
+                    raise RuntimeError(f"ComfyUI is not reachable at {backend.comfyui_url}")
+                comfy.free()
+                music_path = str(MusicClient(backend.comfyui_url, stages.session(spec))
+                                 .generate(music_mood, audio_duration + 1.0, music_out))
             except Exception as e:
                 print(f"[QUEUE] ACE-Step music failed ({e}); trying MusicGen")
                 try:
