@@ -30,8 +30,8 @@ def build_workflow(template: dict, video_name: str, multiplier: int = 2, fps: fl
 
 
 class SmoothClient:
-    def __init__(self, comfyui_url: str = COMFYUI_URL):
-        self.comfy = ComfyClient(comfyui_url)
+    def __init__(self, comfyui_url: str = COMFYUI_URL, session=None):
+        self.comfy = ComfyClient(comfyui_url, session)
         self.template = load_workflow(WORKFLOW)
         require_nodes(self.template, "load", "rife", "upscale", "video", "save", name=WORKFLOW)
 

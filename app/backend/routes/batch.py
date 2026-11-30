@@ -9,6 +9,10 @@ from typing import Optional
 from app.backend.db import get_db
 from app.backend.models.project import Project
 from app.backend.services import generation_queue
+# One render-options model for the whole backend. This used to be a second, divergent
+# BatchRenderOpts whose `interpolation` defaulted the other way and which had no
+# `consistency` field, so the same JSON meant different things to the two endpoints.
+from app.backend.routes.generation import RenderOpts
 
 router = APIRouter(prefix="/batch", tags=["batch"])
 
@@ -22,17 +26,10 @@ class BatchItem(BaseModel):
     skill_id: Optional[str] = None
 
 
-class BatchRenderOpts(BaseModel):
-    subtitles: bool = False
-    music: bool = False
-    interpolation: bool = False
-    upscaling: bool = False
-
-
 class BatchRequest(BaseModel):
     items: list[BatchItem]
     template_id: Optional[str] = None    # apply this template's settings to all items
-    render_opts: Optional[BatchRenderOpts] = None
+    render_opts: Optional[RenderOpts] = None
 
 
 @router.post("/")

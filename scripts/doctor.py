@@ -2,6 +2,14 @@
 
     venv311\\Scripts\\python.exe scripts\\doctor.py
 
+    venv311\\Scripts\\python.exe scripts\\doctor.py --remote
+
+With ``--remote`` the workflow check runs against the ComfyUI named in
+``app/config/remote.json`` instead of the local one, and the checks that are facts about
+*this* machine -- the model files on this disk, this ComfyUI's venv and custom nodes, and
+the LAN-binding probe -- drop to warnings, because on a remote render they are the remote
+machine's business. Without it, nothing about this script's behaviour has changed.
+
 Exit code 0 only when every required check passes. Checks:
   * backend venv: PyTorch sees CUDA (Kokoro), CTranslate2 sees CUDA (faster-whisper)
   * ComfyUI venv: PyTorch sees CUDA; the catalog's custom nodes present at their pinned commits
@@ -9,6 +17,7 @@ Exit code 0 only when every required check passes. Checks:
   * ComfyUI answers on 127.0.0.1 only, and knows every node the v2 workflows use
   * FFmpeg can encode with NVENC (GPU)
 """
+import argparse
 import json
 import subprocess
 import sys
@@ -38,7 +47,16 @@ def comfy_python() -> Path:
     return Path(sys.executable)
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--remote", action="store_true",
+                    help="check the ComfyUI in app/config/remote.json, not the local one")
+    args = ap.parse_args(argv)
+    # With --remote, anything that is a fact about this machine's own GPU stack is the
+    # remote machine's problem instead, so it is reported but does not fail the run.
+    here = not args.remote
+
     # Backend GPU.
     try:
         import torch
@@ -60,7 +78,7 @@ def main() -> int:
                         "import torch;print(torch.__version__, torch.cuda.is_available())"],
                        capture_output=True, text=True)
     check("ComfyUI torch CUDA", r.returncode == 0 and r.stdout.strip().endswith("True"),
-          r.stdout.strip() or r.stderr.strip()[-120:])
+          r.stdout.strip() or r.stderr.strip()[-120:], required=here)
     for node in catalog_nodes():
         d = COMFY / "custom_nodes" / node["dir"]
         pinned = node["commit"]
@@ -73,7 +91,7 @@ def main() -> int:
             detail = f"@ {at[:12]}, pinned {pinned[:12]} (run scripts/setup_nodes.py)"
         else:
             detail = f"not a git checkout, cannot confirm {pinned[:12]}"
-        check(f"custom node {node['dir']}", at == pinned, detail)
+        check(f"custom node {node['dir']}", at == pinned, detail, required=here)
 
     # Models at exact size.
     catalog = json.loads((ROOT / "installer" / "catalog.json").read_text(encoding="utf-8"))
@@ -86,21 +104,42 @@ def main() -> int:
             ok = p.exists() and (not f.get("bytes") or size == f["bytes"])
             check(f"model {Path(f['file']).name}", ok,
                   f"{size / 1e9:.2f} GB" + ("" if ok else f" (want {f.get('bytes', 0) / 1e9:.2f} GB)"),
-                  required=m["id"] != "flux-kontext")
+                  required=here and m["id"] != "flux-kontext")
 
-    # ComfyUI running, local only, knows our nodes.
+    # ComfyUI running, and knowing every node our workflows use.
     from app.backend.pipeline.comfy_client import ComfyClient, WORKFLOW_DIR
-    c = ComfyClient()
-    up = c.is_up()
-    check("ComfyUI answering on 127.0.0.1:8188", up, "" if up else "not running (starts on demand)",
-          required=False)
+    c, where = ComfyClient(), "127.0.0.1:8188"
+    if args.remote:
+        from app.backend.services import compute_backend
+        try:
+            backend = compute_backend.remote()
+            check("remote backend configured", True,
+                  f"{backend.label} at {backend.comfyui_url}")
+            c = ComfyClient(backend.comfyui_url, compute_backend.session_for(backend))
+            where = backend.comfyui_url
+        except compute_backend.BackendError as e:
+            check("remote backend configured", False, str(e)[:160])
+            c = None
+    up = c is not None and c.is_up()
+    if c is not None:
+        check(f"ComfyUI answering on {where}", up,
+              "" if up else ("not answering" if args.remote
+                             else "not running (starts on demand)"),
+              required=args.remote)
     if up:
-        import requests
-        info = requests.get(f"{c.url}/object_info", timeout=60).json()
+        try:
+            info = c.object_info()
+        except Exception as e:  # noqa: BLE001
+            info = {}
+            check("ComfyUI /object_info", False, str(e)[:120])
         for wf_file in sorted(WORKFLOW_DIR.glob("*.json")):
             wf = json.loads(wf_file.read_text(encoding="utf-8"))
-            missing = sorted({n["class_type"] for n in wf.values()} - set(info))
-            check(f"workflow {wf_file.name}", not missing, "missing " + ", ".join(missing) if missing else "")
+            missing = ComfyClient.missing_classes(wf, info) if info else ["(no object_info)"]
+            check(f"workflow {wf_file.name}", not missing,
+                  "missing " + ", ".join(missing) if missing else "")
+    # Only meaningful for the ComfyUI on this machine. A remote one is supposed to answer
+    # over the network: that is the entire point of it.
+    if here:
         try:
             import socket
             s = socket.create_connection((socket.gethostbyname(socket.gethostname()), 8188), timeout=2)
@@ -114,6 +153,10 @@ def main() -> int:
                         "-c:v", "h264_nvenc", "-f", "null", "-"], capture_output=True)
     check("FFmpeg NVENC (GPU encode)", t.returncode == 0, "" if t.returncode == 0 else
           "falls back to libx264 (CPU)", required=False)
+
+    if args.remote:
+        print("  note  --remote: this machine's models, ComfyUI venv and custom nodes are")
+        print("        reported above but do not fail the run; the remote host needs its own.")
 
     width = max(len(n) for n, *_ in results)
     failed = 0

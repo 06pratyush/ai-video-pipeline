@@ -91,6 +91,19 @@ def wanted(index: int, dest: Path, only: Collection[int] | None) -> bool:
     return (index in only) if only else not dest.exists()
 
 
+def session(spec: RenderSpec):
+    """The HTTP session the stages' clients should use: authenticated, or ``None`` locally.
+
+    Any auth token lives in the session, which is built in ``services.compute_backend``
+    from a file this module never reads. It is deliberately not a field on ``BackendSpec``:
+    a spec gets printed and logged, and a token on it would eventually be printed too.
+    """
+    if spec.backend.kind == "local":
+        return None
+    from app.backend.services import compute_backend
+    return compute_backend.session_for(spec.backend)
+
+
 def connect(spec: RenderSpec):
     """Make sure a ComfyUI is reachable and hand back a client with the GPU to itself."""
     from app.backend.pipeline.comfy_client import ComfyClient
@@ -98,7 +111,13 @@ def connect(spec: RenderSpec):
         from app.backend.services import comfyui_manager
         if not comfyui_manager.start():
             raise RuntimeError("ComfyUI did not start (see app/runtime/comfyui/comfyui.log)")
-    client = ComfyClient(spec.backend.comfyui_url)
+    client = ComfyClient(spec.backend.comfyui_url, session(spec))
+    if spec.backend.kind != "local" and not client.is_up():
+        # Never quietly fall back to this machine: after someone has chosen a rented GPU, a
+        # ten-times slowdown with no message is worse than stopping here.
+        raise RuntimeError(f"{spec.backend.label} is not answering at "
+                           f"{spec.backend.comfyui_url}; the render was not moved to this "
+                           f"computer")
     client.free()  # each stage starts with the whole GPU
     return client
 
@@ -151,7 +170,8 @@ def ensure_sheets(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
         hooks.check()
         if client is None:
             connect(spec)
-            client = image_client.ImageClient("schnell", spec.backend.comfyui_url)
+            client = image_client.ImageClient("schnell", spec.backend.comfyui_url,
+                                              session(spec))
         hooks.progress("refs", 0.0, f"Drawing the character sheet for {key}...")
         client.generate(render_spec.sheet_prompt(char, spec.style), dest, 768, 1344,
                         seed=char.seed)
@@ -231,7 +251,8 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
             started = True
         client = clients.get(use)
         if client is None:
-            client = clients[use] = image_client.ImageClient(use, spec.backend.comfyui_url)
+            client = clients[use] = image_client.ImageClient(use, spec.backend.comfyui_url,
+                                                            session(spec))
         hooks.progress("keyframes", (sc.index - 1) / max(len(spec.scenes), 1),
                        f"Drawing keyframe {sc.index}/{len(spec.scenes)}...")
         client.generate(prompt, dest, width, height, seed=sc.keyframe_seed,
@@ -264,7 +285,7 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
         hooks.check()
         if wan is None:
             connect(spec)
-            wan = WanVideoClient(comfyui_url=spec.backend.comfyui_url)
+            wan = WanVideoClient(comfyui_url=spec.backend.comfyui_url, session=session(spec))
 
         start: Path | None = None
         if sc.continue_from_prev and sc.index > 1 and ws.clip(sc.index - 1).exists():
@@ -316,7 +337,7 @@ def ensure_smooth(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
         hooks.check()
         if smoother is None:
             connect(spec)
-            smoother = SmoothClient(spec.backend.comfyui_url)
+            smoother = SmoothClient(spec.backend.comfyui_url, session(spec))
         hooks.progress("smooth", (sc.index - 1) / max(len(spec.scenes), 1),
                        f"Smoothing clip {sc.index}/{len(spec.scenes)} to 48 fps...")
         smoother.smooth(src, dest, src_fps=24.0, upscale=spec.upscale)

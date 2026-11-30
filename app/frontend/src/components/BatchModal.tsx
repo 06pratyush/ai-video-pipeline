@@ -17,6 +17,8 @@ export default function BatchModal({ onClose }: { onClose: () => void }) {
   ])
   const [opts, setOpts] = useState<RenderOpts>({
     subtitles: false, music: false, interpolation: false, upscaling: false,
+    // Batched renders stay on this machine and let the backend pick a keyframe engine.
+    consistency: null, compute: 'local',
   })
   const [submitting, setSubmitting] = useState(false)
   const [error, setError]           = useState('')

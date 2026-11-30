@@ -26,6 +26,11 @@ wan_workflow_api.json
 # Environment variables
 .env
 
+# Opt-in remote compute. This file is how someone says "send my prompts and images to
+# another machine"; it must never arrive with a checkout, and remote.example.json is the
+# tracked documentation for it.
+app/config/remote.json
+
 # Node
 app/frontend/node_modules/
 app/frontend/dist/

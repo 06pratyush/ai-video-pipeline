@@ -381,6 +381,151 @@ def test_no_trust_remote_code_and_comfy_is_local_only():
     assert '"--listen", "127.0.0.1"' in src
 
 
+# ----------------------------------------------- opt-in remote compute (v2.1)
+#
+# This program talks to 127.0.0.1 and that is the promise. Remote rendering exists, and
+# must stay something a person switches on deliberately, in writing, having said in the
+# file itself that they understand their prompts and images leave the machine. These tests
+# are about the *default*, which no later change may quietly move.
+
+
+def test_remote_backend_is_off_unless_explicitly_configured():
+    from app.backend.services import compute_backend as CB
+    missing = Path(tempfile.mkdtemp()) / "remote.json"
+
+    assert CB.local().kind == "local"
+    assert CB.local().comfyui_url.startswith("http://127.0.0.1")
+    assert CB.resolve(None, missing).kind == "local"
+    assert CB.resolve("local", missing).kind == "local"
+    for absent in (None, "local"):
+        assert CB.resolve(absent, missing).comfyui_url == C.COMFYUI_URL
+
+    # No file at all: remote is unavailable, and asking for it raises rather than
+    # falling back to this machine.
+    for bad, why in (
+        (None, "no file"),
+        ({}, "empty object"),
+        ({"url": "https://gpu.example"}, "not enabled"),
+        ({"enabled": True, "url": "https://gpu.example"}, "no acknowledgement"),
+        ({"enabled": True, CB.ACK: True}, "no url"),
+        ({"enabled": True, CB.ACK: True, "url": "http://gpu.example:8188"}, "plain http"),
+        ({"enabled": True, CB.ACK: True, "url": "https://gpu.example"}, "https, no auth"),
+        ({"enabled": True, CB.ACK: "yes", "url": "http://127.0.0.1:8188"}, "ack not True"),
+    ):
+        if bad is None:
+            missing.unlink(missing_ok=True)
+        else:
+            missing.write_text(json.dumps(bad), encoding="utf-8")
+        try:
+            CB.remote(missing)
+            raise AssertionError(f"remote accepted a config with {why}: {bad}")
+        except CB.BackendError:
+            pass
+        try:
+            CB.resolve("remote", missing)
+            raise AssertionError(f"resolve('remote') fell through with {why}")
+        except CB.BackendError:
+            pass
+        row = [b for b in CB.status(missing)["backends"] if b["kind"] == "remote"][0]
+        assert row["available"] is False and row["reason"], why
+
+    # The one shape that works: a loopback SSH forward, enabled, acknowledged.
+    missing.write_text(json.dumps({
+        "enabled": True, "url": "http://127.0.0.1:8188", "label": "4090 over SSH",
+        CB.ACK: True}), encoding="utf-8")
+    spec = CB.remote(missing)
+    assert spec.kind == "remote" and spec.label == "4090 over SSH"
+    assert CB.resolve("remote", missing) == spec
+    # Still no token, so no session is built for it.
+    assert CB.session_for(spec, missing) is None
+    assert CB.session_for(CB.local(), missing) is None
+
+    # https with an auth header is the other shape, and the token stays off the spec.
+    missing.write_text(json.dumps({
+        "enabled": True, "url": "https://gpu.example", CB.ACK: True,
+        "auth_header": {"name": "Authorization", "value": "Bearer s3cret"}}),
+        encoding="utf-8")
+    spec = CB.remote(missing)
+    assert spec.kind == "remote"
+    assert "s3cret" not in repr(spec), "a token reached the RenderSpec's backend"
+    session = CB.session_for(spec, missing)
+    assert session is not None and session.headers["Authorization"] == "Bearer s3cret"
+
+
+def test_remote_url_rules():
+    from app.backend.services import compute_backend as CB
+    for ok in ("http://127.0.0.1:8188", "http://localhost:8188", "https://gpu.example",
+               "https://gpu.example:8443", "http://127.0.0.1:8188/"):
+        assert CB.check_remote_url(ok) == ok.strip()
+    for bad in ("", "   ", "ftp://host", "gpu.example:8188",
+                "http://evil.example:8188", "http://10.0.0.5:8188",
+                "http://gpu.example", "https://gpu.example/prompt",
+                "https://gpu.example?x=1", "http://"):
+        try:
+            CB.check_remote_url(bad)
+            raise AssertionError(f"check_remote_url accepted {bad!r}")
+        except ValueError:
+            pass
+    # The refusal has to say what to do instead, since this is the error a user will hit.
+    try:
+        CB.check_remote_url("http://evil.example:8188")
+    except ValueError as e:
+        assert "ssh" in str(e).lower() and "https" in str(e).lower(), str(e)
+
+
+def test_only_compute_backend_reads_the_remote_config():
+    """One module may open remote.json, so the opt-in cannot leak into a default later.
+
+    Naming the file in a docstring or a --help string is fine and useful; what must not
+    spread is the *reading* of it. So any other module that mentions it has to reach it
+    through compute_backend, and only compute_backend may build the path itself.
+    """
+    mentions = [f for f in _py_files() if "remote.json" in f.read_text(encoding="utf-8")]
+    for f in mentions:
+        if f.name == "compute_backend.py":
+            continue
+        src = f.read_text(encoding="utf-8")
+        assert "compute_backend" in src, (
+            f"{f.name} names remote.json without going through compute_backend")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            # Building the path itself is how a second reader would start.
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)                     and node.value.endswith("remote.json") and "/" not in node.value                     and chr(92) not in node.value:
+                raise AssertionError(f"{f.name} builds its own path to remote.json")
+    assert any(f.name == "compute_backend.py" for f in mentions), (
+        "compute_backend stopped mentioning the file it exists to read")
+    # And it is gitignored, so it can never arrive with a checkout.
+    assert "app/config/remote.json" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert not (ROOT / "app" / "config" / "remote.json").exists(), (
+        "a real remote.json is in the working tree; it must never be committed")
+    # pipeline/ must not reach into services to find a backend behind the stages' back.
+    for f in (ROOT / "app/backend/pipeline").glob("*.py"):
+        src = f.read_text(encoding="utf-8")
+        if "compute_backend" in src:
+            assert f.name == "stages.py", f"{f.name} imports compute_backend"
+
+
+def test_render_opts_models_do_not_diverge():
+    """/generation and /batch take the same options object, because they used not to."""
+    from app.backend.routes import batch as B
+    from app.backend.routes import generation as G
+    assert B.RenderOpts is G.RenderOpts
+    assert not hasattr(B, "BatchRenderOpts"), "the divergent batch model came back"
+    defaults = G.RenderOpts().model_dump()
+    assert defaults["compute"] == "local", "the default moved off this machine"
+    assert defaults["interpolation"] is True and defaults["upscaling"] is False
+    assert defaults["consistency"] is None
+    for field in ("subtitles", "music", "interpolation", "upscaling", "consistency",
+                  "compute"):
+        assert field in defaults
+    # The frontend's own copy of the type has to carry the same fields, or the UI can
+    # silently stop sending one.
+    ts = (ROOT / "app/frontend/src/api/backend.ts").read_text(encoding="utf-8")
+    block = ts.split("export interface RenderOpts {", 1)[1].split("}", 1)[0]
+    for field in defaults:
+        assert field in block, f"RenderOpts in backend.ts is missing {field}"
+
+
 def test_setup_models_refuses_foreign_hosts_and_escaping_paths():
     sys.path.insert(0, str(ROOT / "scripts"))
     import setup_models as S

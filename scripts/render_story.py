@@ -166,8 +166,8 @@ def stage_music(spec: RS.RenderSpec, ws: ST.Workspace, only=None, **_):
     total = sum(d + PAD_S for d in durs)
     ST.connect(spec)
     t0 = time.time()
-    MusicClient(spec.backend.comfyui_url).generate(spec.music, total + 2.0, dest,
-                                                   seed=spec.music_seed)
+    MusicClient(spec.backend.comfyui_url, ST.session(spec)).generate(
+        spec.music, total + 2.0, dest, seed=spec.music_seed)
     log(f"  music: {total + 2:.0f}s of audio in {time.time() - t0:.0f}s")
 
 
