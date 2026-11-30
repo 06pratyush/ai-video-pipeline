@@ -5,6 +5,7 @@ import OnboardingCard from './components/OnboardingCard'
 import ProjectLibrary from './components/ProjectLibrary'
 import ScriptEditor   from './components/ScriptEditor'
 import ScenesGrid     from './components/ScenesGrid'
+import CharactersPanel from './components/CharactersPanel'
 import RenderPanel    from './components/RenderPanel'
 import GenerationQueue from './components/GenerationQueue'
 import NewProjectModal from './components/NewProjectModal'
@@ -19,7 +20,7 @@ import { useModelStore }   from './stores/modelStore'
 import { SystemStatus, VramStatus, api } from './api/backend'
 
 type AppState = 'setup' | 'booting' | 'onboarding' | 'main'
-type Tab = 'script' | 'scenes' | 'render'
+type Tab = 'script' | 'scenes' | 'cast' | 'render'
 
 const ONBOARDING_KEY = 'avs_skip_onboarding'
 
@@ -112,7 +113,7 @@ export default function App() {
 
         <main className="flex-1 flex flex-col min-w-0">
           <div className="flex items-center gap-1 px-4 pt-3 pb-0 border-b border-border-subtle shrink-0">
-            {(['script', 'scenes', 'render'] as Tab[]).map((t) => (
+            {(['script', 'scenes', 'cast', 'render'] as Tab[]).map((t) => (
               <TabButton key={t} label={t} active={tab === t} onClick={() => setTab(t)} />
             ))}
           </div>
@@ -120,6 +121,7 @@ export default function App() {
           <div className="flex-1 min-h-0">
             {tab === 'script' && <ScriptEditor />}
             {tab === 'scenes' && <ScenesGrid />}
+            {tab === 'cast' && <CharactersPanel />}
             {tab === 'render' && (
               <RenderPanel
                 onOpenVersions={() => setShowVersionHistory(true)}

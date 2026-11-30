@@ -30,8 +30,9 @@ export const api = {
     list:   ()                  => req<Project[]>('GET', '/projects/'),
     get:    (id: string)        => req<Project>('GET', `/projects/${id}`),
     create: (data: ProjectCreate) => req<Project>('POST', '/projects/', data),
-    update: (id: string, data: Partial<ProjectCreate>) =>
-      req<Project>('PATCH', `/projects/${id}`, data),
+    update: (id: string, data: Partial<ProjectCreate> & {
+      characters?: Record<string, Character>
+    }) => req<Project>('PATCH', `/projects/${id}`, data),
     delete: (id: string)        => req('DELETE', `/projects/${id}`),
     scenes: (id: string)        => req<Scene[]>('GET', `/projects/${id}/scenes`),
     updateScene: (projectId: string, sceneId: string, data: Partial<Scene>) =>
@@ -190,6 +191,15 @@ export interface Project {
   audio_duration: number | null
   final_path: string | null
   thumbnail_path: string | null
+  /** Recurring characters. Declaring one turns on reference-based keyframes. */
+  characters: Record<string, Character>
+}
+
+export interface Character {
+  /** What the character sheet draws: face, build, clothing. */
+  description: string
+  /** Fixed per character so the same person comes back looking the same. */
+  seed: number
 }
 
 export interface ProjectCreate {
@@ -213,6 +223,10 @@ export interface Scene {
   seed: number | null
   model_used: string | null
   error_message: string | null
+  /** What Wan animates. The keyframe already supplies the subject and the look. */
+  motion_prompt: string | null
+  /** Which declared characters are in frame, by key. */
+  cast: string[]
 }
 
 export interface QueueItem {
