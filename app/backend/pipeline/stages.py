@@ -223,28 +223,20 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
     started = False
     out: dict[int, Path] = {}
 
-    for sc in spec.scenes:
-        dest, meta = ws.keyframe(sc.index), ws.keyframe_meta(sc.index)
-        keys = reference_keys(spec, sc, engine)
-        reference, ref_keys = (_sheet_for_scene(spec, ws, keys, sheets, hooks) if keys
-                               else (None, ()))
-        use = engine if reference else "schnell"
-        # ref_keys, not keys: the prompt must describe the picture that exists.
-        prompt = render_spec.keyframe_prompt(sc, spec, use, ref_keys)
-        fingerprint = _fingerprint(use, prompt, sc.keyframe_seed, (width, height),
+    def draw(index: int, dest: Path, meta: Path, prompt: str, seed: int, use: str,
+             reference: Path | None, what: str) -> tuple[Path | None, bool]:
+        """Render one still unless it is already current. Returns (path, was_rendered)."""
+        nonlocal started
+        fingerprint = _fingerprint(use, prompt, seed, (width, height),
                                    [reference] if reference else [])
-
         # With `only`, exactly those scenes are redone and every other one is left alone,
-        # even if it is missing. Without it, a scene is redrawn when its file is absent or
+        # even if it is missing. Without it, a still is redrawn when its file is absent or
         # when the sidecar says it was made from different inputs.
         if only:
-            if sc.index not in only:
-                if dest.exists():
-                    out[sc.index] = dest
-                continue
+            if index not in only:
+                return (dest if dest.exists() else None), False
         elif dest.exists() and not _is_stale(meta, fingerprint):
-            out[sc.index] = dest
-            continue
+            return dest, False
         hooks.check()
         if not started:
             connect(spec)
@@ -252,16 +244,30 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
         client = clients.get(use)
         if client is None:
             client = clients[use] = image_client.ImageClient(use, spec.backend.comfyui_url,
-                                                            session(spec))
-        hooks.progress("keyframes", (sc.index - 1) / max(len(spec.scenes), 1),
-                       f"Drawing keyframe {sc.index}/{len(spec.scenes)}...")
-        client.generate(prompt, dest, width, height, seed=sc.keyframe_seed,
+                                                             session(spec))
+        hooks.progress("keyframes", (index - 1) / max(len(spec.scenes), 1),
+                       f"Drawing keyframe {index}/{len(spec.scenes)}{what}...")
+        client.generate(prompt, dest, width, height, seed=seed,
                         references=[reference] if reference else None)
         meta.write_text(json.dumps(fingerprint, indent=1), encoding="utf-8")
-        hooks.log(f"  keyframe {sc.index:02d} ({use}"
-                  f"{', ' + '+'.join(ref_keys) if ref_keys else ''})")
-        hooks.on_artifact("keyframe", sc.index, dest)
-        out[sc.index] = dest
+        return dest, True
+
+    for sc in spec.scenes:
+        keys = reference_keys(spec, sc, engine)
+        reference, ref_keys = (_sheet_for_scene(spec, ws, keys, sheets, hooks) if keys
+                               else (None, ()))
+        use = engine if reference else "schnell"
+        who = ", " + "+".join(ref_keys) if ref_keys else ""
+
+        prompt = render_spec.keyframe_prompt(sc, spec, use, ref_keys)
+        dest, rendered = draw(sc.index, ws.keyframe(sc.index), ws.keyframe_meta(sc.index),
+                              prompt, sc.keyframe_seed, use, reference, "")
+        if dest is not None:
+            out[sc.index] = dest
+        if rendered:
+            hooks.log(f"  keyframe {sc.index:02d} ({use}{who})")
+            hooks.on_artifact("keyframe", sc.index, dest)
+
     return out
 
 
@@ -270,11 +276,12 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                  durations: Sequence[float] | None = None,
                  only: Collection[int] | None = None) -> dict[int, Path]:
     """Animate each keyframe into a clip just long enough for its narration line."""
+    from app.backend.pipeline import wan_client
     from app.backend.pipeline.wan_client import WanVideoClient, frames_for_seconds
     ws.mkdirs()
     keyframes = dict(keyframes or {})
     width, height = render_spec.video_size(spec.aspect_ratio)
-    wan = None
+    wans: dict[str, WanVideoClient] = {}
     out: dict[int, Path] = {}
 
     for sc in spec.scenes:
@@ -283,9 +290,6 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
             out[sc.index] = dest
             continue
         hooks.check()
-        if wan is None:
-            connect(spec)
-            wan = WanVideoClient(comfyui_url=spec.backend.comfyui_url, session=session(spec))
 
         start: Path | None = None
         if sc.continue_from_prev and sc.index > 1 and ws.clip(sc.index - 1).exists():
@@ -294,6 +298,12 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
         if start is None:
             candidate = keyframes.get(sc.index) or ws.keyframe(sc.index)
             start = candidate if Path(candidate).exists() else None
+
+        wan = wans.get(wan_client.DEFAULT_WORKFLOW)
+        if wan is None:
+            connect(spec)
+            wan = wans[wan_client.DEFAULT_WORKFLOW] = WanVideoClient(
+                wan_client.DEFAULT_WORKFLOW, spec.backend.comfyui_url, session(spec))
 
         line = durations[sc.index - 1] if durations and len(durations) >= sc.index else 3.0
         # A scene the next one cuts into needs no dissolve tail, so it renders shorter:
