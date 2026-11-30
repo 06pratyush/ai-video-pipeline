@@ -161,6 +161,54 @@ def test_keyframe_uses_every_cast_member():
     assert "ann+boat" in keyframes[1]["refs"][0]
 
 
+def test_reference_image_and_prompt_describe_the_same_characters():
+    """The prompt names characters by position, so it must match the picture that exists.
+
+    The stitched sheet was named after the scene's cast but built from whichever sheets
+    happened to exist, and the prompt was written from the cast as well. A character with
+    no sheet drawn yet therefore produced a file called `_sheet_a+b+c.png` holding two
+    people, a prompt announcing three, and -- worse -- a cache entry that a later scene
+    with all three present would happily reuse.
+    """
+    story = _story(characters={k: {"description": k.upper(), "seed": i}
+                               for i, k in enumerate(("ann", "boat", "gull", "dog"))})
+    story["scenes"] = [{"narration": "one", "prompt": "all four",
+                        "motion": "they move", "cast": ["ann", "boat", "gull", "dog"]}]
+    spec = RS.story_to_spec(story)
+    ws = _ws()
+    with _no_gpu() as calls:
+        sheets = ST.ensure_sheets(spec, ws)
+        ST.ensure_keyframes(spec, ws, sheets=sheets)
+    key = [c for c in calls if c["dest"].parent.name == "keyframes"][0]
+    assert len(key["refs"]) == 1
+    name = Path(key["refs"][0]).name
+    # Capped at three, and the file name lists exactly the three in it.
+    assert name == "_sheet_ann+boat+gull.png", name
+    assert "showing 3 characters" in key["prompt"], key["prompt"]
+    assert "DOG" not in key["prompt"], "the prompt described a character not in the picture"
+    for who in ("ANN", "BOAT", "GULL"):
+        assert who in key["prompt"]
+
+
+def test_a_character_with_no_sheet_does_not_desync_the_stitch():
+    """A missing sheet must shrink the name and the prompt together, not just the image."""
+    story = _story(characters={k: {"description": k.upper(), "seed": i}
+                               for i, k in enumerate(("ann", "boat", "gull"))})
+    story["scenes"] = [{"narration": "one", "prompt": "three of them",
+                        "motion": "they move", "cast": ["ann", "boat", "gull"]}]
+    spec = RS.story_to_spec(story)
+    ws = _ws()
+    with _no_gpu() as calls:
+        sheets = ST.ensure_sheets(spec, ws)
+        ws.sheet("boat").unlink()          # as if that sheet had never been drawn
+        ST.ensure_keyframes(spec, ws, sheets=sheets)
+    key = [c for c in calls if c["dest"].parent.name == "keyframes"][0]
+    name = Path(key["refs"][0]).name
+    assert name == "_sheet_ann+gull.png", name
+    assert "showing 2 characters" in key["prompt"], key["prompt"]
+    assert "BOAT" not in key["prompt"], "the prompt still announced the missing character"
+
+
 def test_keyframes_only_ever_reference_character_sheets():
     """Never another scene's keyframe: that bled whole compositions between shots."""
     spec = RS.story_to_spec(_story())

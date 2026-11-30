@@ -21,6 +21,11 @@ from app.backend.pipeline import ffmpeg_tools, image_client, render_spec
 from app.backend.pipeline.render_spec import PAD_S, RenderSpec, SceneSpec, XFADE_S
 
 
+# A stitched reference holds at most this many characters. Kontext conditions on one
+# image, and four sheets side by side leaves each one too small to carry a face.
+STITCH_MAX = 3
+
+
 class Cancelled(Exception):
     """Raised inside a stage when the caller's ``cancelled`` hook says to stop."""
 
@@ -156,18 +161,30 @@ def ensure_sheets(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
 
 
 def _sheet_for_scene(spec: RenderSpec, ws: Workspace, keys: Sequence[str],
-                     sheets: Mapping[str, Path], hooks: Hooks) -> Path | None:
-    """One reference image for a scene: a character's sheet, or several stitched together."""
-    paths = [sheets[k] for k in keys if k in sheets and sheets[k].exists()]
-    if not paths:
-        return None
-    if len(paths) == 1:
-        return paths[0]
-    dest = ws.stitch(list(keys)[:3])
+                     sheets: Mapping[str, Path], hooks: Hooks
+                     ) -> tuple[Path | None, tuple[str, ...]]:
+    """One reference image for a scene, and exactly which characters are in it.
+
+    The second half of that return is the point. The prompt names each character by its
+    position in the picture ("Left: ... Right: ..."), so the caller must be told what the
+    picture actually contains, not what the scene asked for. Those two can differ: a
+    character whose sheet was never drawn is skipped, and more than
+    :data:`STITCH_MAX` of them will not fit side by side at a size Kontext can condition on.
+    """
+    have = [k for k in keys if k in sheets and Path(sheets[k]).exists()]
+    if not have:
+        return None, ()
+    if len(have) > STITCH_MAX:
+        hooks.log(f"  NOTE: a reference sheet holds at most {STITCH_MAX} characters; "
+                  f"{', '.join(have[STITCH_MAX:])} left out of this scene's reference")
+        have = have[:STITCH_MAX]
+    if len(have) == 1:
+        return Path(sheets[have[0]]), tuple(have)
+    dest = ws.stitch(have)
     if not dest.exists():
-        hooks.log(f"  sheet {'+'.join(keys)}: stitching {len(paths)} characters")
-        ffmpeg_tools.stitch_horizontal(paths[:3], dest)
-    return dest
+        hooks.log(f"  sheet {'+'.join(have)}: stitching {len(have)} characters")
+        ffmpeg_tools.stitch_horizontal([sheets[k] for k in have], dest)
+    return dest, tuple(have)
 
 
 def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
@@ -189,9 +206,11 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
     for sc in spec.scenes:
         dest, meta = ws.keyframe(sc.index), ws.keyframe_meta(sc.index)
         keys = reference_keys(spec, sc, engine)
-        reference = _sheet_for_scene(spec, ws, keys, sheets, hooks) if keys else None
+        reference, ref_keys = (_sheet_for_scene(spec, ws, keys, sheets, hooks) if keys
+                               else (None, ()))
         use = engine if reference else "schnell"
-        prompt = render_spec.keyframe_prompt(sc, spec, use, keys if reference else ())
+        # ref_keys, not keys: the prompt must describe the picture that exists.
+        prompt = render_spec.keyframe_prompt(sc, spec, use, ref_keys)
         fingerprint = _fingerprint(use, prompt, sc.keyframe_seed, (width, height),
                                    [reference] if reference else [])
 
@@ -219,7 +238,7 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                         references=[reference] if reference else None)
         meta.write_text(json.dumps(fingerprint, indent=1), encoding="utf-8")
         hooks.log(f"  keyframe {sc.index:02d} ({use}"
-                  f"{', ' + '+'.join(keys) if reference else ''})")
+                  f"{', ' + '+'.join(ref_keys) if ref_keys else ''})")
         hooks.on_artifact("keyframe", sc.index, dest)
         out[sc.index] = dest
     return out
