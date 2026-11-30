@@ -158,6 +158,68 @@ def fill(text: str, characters: Mapping[str, CharacterSpec]) -> str:
     return text
 
 
+_PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_-]{1,40})\}")
+
+
+def uncast_mentions(scene: "SceneSpec",
+                    characters: Mapping[str, CharacterSpec]) -> tuple[tuple[str, ...],
+                                                                      tuple[str, ...]]:
+    """Declared characters a scene's own text refers to while its cast leaves them out.
+
+    Returns ``(named, implied)``. ``named`` is a ``{key}`` placeholder for a declared
+    character missing from the cast: unambiguous, because ``fill`` will paste that
+    character's full description into the prompt while no reference image is supplied, so
+    the model is told to draw them and shown nothing. ``implied`` is the character's key
+    appearing as a plain word, which is a guess -- a key like ``dove`` could turn up by
+    accident -- and so is reported more quietly.
+
+    A scene with no explicit cast takes its cast from its placeholders (see ``cast_of``),
+    so ``named`` can only be non-empty when someone wrote a cast by hand and left somebody
+    out of it. That is the mistake worth naming.
+
+    What this cannot catch: a scene that *describes* a declared character without using
+    its name. Scene 5 of the sample story says "an enormous half-built wooden boat" and
+    never writes "ark", and the model duly invented a boat with masts and sails against an
+    ark description that forbids both. Seeing that needs to read the sentence, not scan
+    it, so [GAP-16] is narrowed by this function and not closed.
+    """
+    text = " ".join(t for t in (scene.composition, scene.motion) if t)
+    cast = set(scene.cast)
+    named, seen = [], set()
+    for key in _PLACEHOLDER.findall(text):
+        if key in characters and key not in cast and key not in seen:
+            seen.add(key)
+            named.append(key)
+    implied = [k for k in characters
+               if k not in cast and k not in seen
+               and re.search(rf"\b{re.escape(k)}\b", text, re.IGNORECASE)]
+    return tuple(named), tuple(implied)
+
+
+def cast_warnings(spec: "RenderSpec") -> list[str]:
+    """One line per scene that talks about a character it has not cast.
+
+    Warnings, never errors. The render is still correct in the sense that it does what it
+    was told; it is the story that is inconsistent, and refusing to render it would be a
+    worse trade than saying so -- several stories in this repository would stop working.
+    """
+    out = []
+    for sc in spec.scenes:
+        named, implied = uncast_mentions(sc, spec.characters)
+        if named:
+            out.append(
+                f"scene {sc.index:02d} writes {', '.join('{' + k + '}' for k in named)} "
+                f"but its cast is {list(sc.cast)}: the prompt will carry that character's "
+                f"description with no reference image, so the model will invent one. Add "
+                f"{named[0]!r} to the scene's cast, or stop naming it.")
+        if implied:
+            out.append(
+                f"scene {sc.index:02d} mentions {', '.join(repr(k) for k in implied)} "
+                f"but its cast is {list(sc.cast)}; if that is the declared character, cast "
+                f"it so its reference sheet is used.")
+    return out
+
+
 def cast_of(scene: Mapping, characters: Mapping[str, CharacterSpec]) -> tuple[str, ...]:
     """The characters in a scene: its explicit ``cast``, else whoever it interpolates.
 

@@ -74,6 +74,15 @@ class Hooks:
     progress: Callable[[str, float, str], None] = lambda stage, fraction, message: None
     cancelled: Callable[[], bool] = lambda: False
     on_artifact: Callable[[str, int, Path], None] = lambda kind, index, path: None
+    # Warnings get their own channel because the two surfaces owe them different things.
+    # On the command line a warning is a log line and that is enough, the operator is
+    # watching the terminal. In the app, `log` goes to the daemon's stdout where nobody
+    # looks, so a warning sent down `log` is a warning that does not exist. Left as None
+    # it falls back to `log`, so a surface that has nothing special to do keeps working.
+    warn: Callable[[str], None] | None = None
+
+    def warning(self, message: str) -> None:
+        (self.warn or self.log)(message)
 
     def check(self) -> None:
         if self.cancelled():
@@ -218,6 +227,12 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
     sheets = dict(sheets or {})
     if engine in image_client.NON_COMMERCIAL:
         hooks.log(f"  NOTE: the {engine} keyframe model is licensed for non-commercial use only.")
+    # Said here because this is the stage where a cast decides what the model is shown. A
+    # scene that names a character it has not cast still renders; it just renders an
+    # invented one, which is the kind of wrong that looks fine until someone compares two
+    # scenes. Warn, never refuse: the story is inconsistent, not unrenderable.
+    for warning in render_spec.cast_warnings(spec):
+        hooks.warning(f"  WARNING: {warning}")
     width, height = image_client.keyframe_size(*render_spec.video_size(spec.aspect_ratio))
     clients: dict[str, image_client.ImageClient] = {}
     started = False
