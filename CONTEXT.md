@@ -34,8 +34,12 @@
 - [GAP-02]: `datetime.utcnow()` is used throughout the models and queue; deprecated in Python 3.12+ and will eventually need `datetime.now(timezone.utc)`.
 - [GAP-03]: No auth on the daemon. Acceptable only because it binds to 127.0.0.1; CORS is currently `allow_origins=["*"]` and should be narrowed to the Electron origin.
 - [GAP-04]: CLOSED in v2 commit 1 — a full render (Wan2.2 5B GGUF in ComfyUI, Kokoro, FFmpeg) is verified on an RTX 4060 Laptop (8 GB). Still unverified on Linux/macOS and on GPUs below 8 GB.
-- [GAP-05]: Cancellation takes effect at scene boundaries, not mid-clip; a single long clip render must finish before the cancel is observed.
+- [GAP-05]: Cancellation takes effect at scene boundaries, not mid-clip; a single long clip render must finish before the cancel is observed. Narrowed in v2.1: the edit now checks the same hook between segments, where before it was uninterruptible on both surfaces.
 - [GAP-06]: CLOSED in v2.1 — `httpx` is declared in `requirements.txt`, and `.github/workflows/tests.yml` installs it so the suites run in CI.
+- [GAP-07], [GAP-08], [GAP-09]: cited by timeline entries from the v2 work but never defined in this section. Left undefined rather than reused, so those citations are not silently given new meanings; new gaps are numbered from 10.
+- [GAP-10]: Camera trajectory conditioning is unavailable with Wan2.2 TI2V-5B. ComfyUI's `WanCameraEmbedding` / `WanCameraImageToVideo` build their trajectory at Wan2.1's VAE stride and raise a tensor-size error against this model's VAE (verified by render, v2.1). A named camera move reaches the model as words instead; `render_spec.CAMERA_MOVES` keeps that node's own vocabulary so stories need no rewriting if a compatible checkpoint is installed.
+- [GAP-11]: First-and-last-frame rendering is unavailable with Wan2.2 TI2V-5B, and fails *silently*: `WanFirstLastFrameToVideo` returns a well-formed clip whose content is unrelated to either conditioning image (verified by render, v2.1). It wants the Wan2.1 FLF2V checkpoint and a CLIP-Vision encoder. A state change is therefore authored today as two scenes with a cut between them. This is the open half of the physics problem that motivated v2.1.
+- [GAP-12]: The Qwen-Image-Edit keyframe engine is not implemented. It is the natural next engine (three native references, Apache-2.0) but needs roughly 18 GB of weights plus a Qwen2.5-VL-7B text encoder, so it cannot be rendered on the 8 GB development machine; the v2.1 remote backend makes a big enough card reachable, but no host was available to prove it. `app/backend/pipeline/image_client.py` records exactly what adding it requires.
 
 ## 5. IMMUTABLE EXECUTION TIMELINE & BUG LOG
 
