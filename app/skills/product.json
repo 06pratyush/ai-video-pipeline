@@ -12,7 +12,7 @@
   "music_mood": "corporate",
   "style_suffix": "product hero shot, dramatic studio lighting, shallow depth of field, luxury aesthetic",
   "post_processing": [
-    "color_grade_commercial"
+    "color_grade_product"
   ],
   "icon": "product.svg"
 }

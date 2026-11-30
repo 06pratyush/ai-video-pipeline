@@ -12,7 +12,7 @@
   "music_mood": "calm",
   "style_suffix": "instructional demonstration, clean bright background, clear subject focus, professional lighting, educational aesthetic",
   "post_processing": [
-    "color_grade_clean"
+    "color_grade_tutorial"
   ],
   "icon": "tutorial.svg"
 }

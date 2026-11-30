@@ -391,6 +391,109 @@ def test_spec_from_project_reads_declared_characters():
     assert spec.scenes[0].composition == "{ann} waits"
 
 
+# --------------------------------------------------------- the edit, shared by both
+
+
+def test_narration_splits_into_one_line_per_scene():
+    """The app had one block of narration, which is why its scenes could not be timed."""
+    from app.backend.pipeline.story_edit import split_narration
+    text = ("Long ago the world had forgotten. Rain began to fall. Noah built a boat of "
+            "wood. The animals came two by two. Then the waters rose. At last a dove "
+            "returned.")
+    for n in (2, 3, 6):
+        lines = split_narration(text, n)
+        assert len(lines) == n, (n, lines)
+        assert all(line.strip() for line in lines), lines
+        # Nothing is lost and nothing is duplicated.
+        assert " ".join(lines).split() == text.split()
+        # Lines break on sentence ends, so none starts mid-sentence.
+        for line in lines:
+            assert line[0].isupper(), line
+    # Degenerate inputs do not explode.
+    assert split_narration("", 4) == []
+    assert split_narration("one two", 1) == ["one two"]
+    short = split_narration("Hello there world.", 9)
+    assert 0 < len(short) <= 3 and all(s for s in short), short
+
+
+def test_the_app_and_the_cli_now_cut_the_film_the_same_way():
+    """One edit, one encode, driven by a spec the app builds from its own database rows."""
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the edit was not rendered)")
+        return
+    from app.backend.pipeline import edit as EDIT
+    from app.backend.pipeline import ffmpeg_tools as FT
+    from app.backend.pipeline import story_edit as E
+    from app.backend.services import project_spec
+    Project, Scene = _models()
+
+    narration = ("Rain began to fall. Noah built a boat of wood. At last a dove returned.")
+    project = Project(name="ark", topic="t", voice="af_sarah", script=narration)
+    rows = [Scene(project_id="p", index=i, prompt=f"scene {i}",
+                  motion_prompt="it moves, slow push-in") for i in range(3)]
+    lines = E.split_narration(narration, len(rows))
+    assert len(lines) == 3
+    spec = project_spec.spec_from_project(
+        project, rows, {"aspect_ratio": "16:9", "scene_pacing": "fast"}, {},
+        narration_lines=lines)
+    assert [sc.narration for sc in spec.scenes] == lines, "per-scene narration never arrived"
+
+    ws = _ws()
+    durations = [2.0, 1.5, 2.5]
+    for i, seconds in enumerate(durations, 1):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"sine=f=330:d={seconds}", "-ar", "24000",
+                        str(ws.audio(i))], check=True, capture_output=True)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"testsrc2=s=192x108:r=24:d={seconds + 1}",
+                        "-pix_fmt", "yuv420p", str(ws.clip(i))], check=True,
+                       capture_output=True)
+
+    final = EDIT.render_edit(spec, ws, durations, heard=[[], [], []],
+                             post=["color_grade_cinematic", "film_grain_subtle"])
+    assert final.exists(), "no film came out of the edit"
+
+    # The film ends where the voice ends: that is the whole point of the slot timeline.
+    want = sum(d + RS.PAD_S for d in durations)
+    got = FT.ffprobe_duration(final)
+    assert abs(got - want) < 0.2, f"film is {got:.3f}s, narration timeline is {want:.3f}s"
+
+    # Captions were timed and burned, and the OTIO landed beside the film.
+    assert (ws.root / "captions.ass").exists()
+    words = json.loads((ws.root / "captions_words.json").read_text(encoding="utf-8"))
+    assert [w["word"] for w in words] == narration.split(), "captions lost the script"
+    assert words[0]["start"] >= 0 and words[-1]["end"] <= want + 0.01
+    assert (ws.root / "edit.otio").exists()
+    timeline = json.loads((ws.root / "edit.otio").read_text(encoding="utf-8"))
+    assert timeline["metadata"]["ai_video_studio"]["scenes"] == 3
+
+    # One encode, not six: the old app path wrote concat/interpolated/merged/upscaled/
+    # aspect/postprocessed MP4s on the way, and none of those exist any more.
+    leftovers = [n for n in ("concat.mp4", "interpolated.mp4", "merged.mp4",
+                             "upscaled.mp4", "aspect.mp4", "postprocessed.mp4")
+                 if (ws.root / "scenes" / n).exists() or (ws.root / "final" / n).exists()]
+    assert not leftovers, leftovers
+
+
+def test_skill_post_processing_is_filters_not_extra_encodes():
+    from app.backend.pipeline import edit as EDIT
+    chain = EDIT.post_filters(["color_grade_cinematic", "nonsense", "film_grain_subtle"])
+    assert "curves=" in chain and "noise=" in chain
+    assert "nonsense" not in chain, "an unknown effect reached the filter graph"
+    assert EDIT.post_filters([]) == ""
+    # Every name ffmpeg_merger's chain understood still maps to something here, or a
+    # skill that used to look graded would silently stop being graded.
+    merger = (ROOT / "app/backend/pipeline/ffmpeg_merger.py").read_text(encoding="utf-8")
+    for name in EDIT.POST_FILTERS:
+        assert name in merger or name.startswith("color_grade_"), name
+    for skill in sorted((ROOT / "app" / "skills").glob("*.json")):
+        data = json.loads(skill.read_text(encoding="utf-8"))
+        for effect in data.get("post_processing", []) or []:
+            assert effect in EDIT.POST_FILTERS, f"{skill.name} asks for {effect}"
+
+
 # ------------------------------------------------- camera words, closing stills, OTIO
 
 

@@ -29,6 +29,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from app.backend.pipeline import edit as EDIT  # noqa: E402
 from app.backend.pipeline import ffmpeg_tools as FT  # noqa: E402
 from app.backend.pipeline import render_spec as RS  # noqa: E402
 from app.backend.pipeline import stages as ST  # noqa: E402
@@ -172,77 +173,10 @@ def stage_music(spec: RS.RenderSpec, ws: ST.Workspace, only=None, **_):
 
 
 def stage_edit(spec: RS.RenderSpec, ws: ST.Workspace, **_):
-    out = ws.root
-    durs = json.loads((out / "audio" / "durations.json").read_text())
-    n = len(durs)
-    fw, fh = RS.final_size(spec.aspect_ratio)
-    smooth = all(ws.smooth(i).exists() for i in range(1, n + 1))
-    fps = 48 if smooth else 24
-    nvenc = has_nvenc()
-    log(f"  edit: {n} scenes, {fps} fps, encoder {'NVENC (GPU)' if nvenc else 'libx264'}")
-    seg_dir = out / "segments"
-    if seg_dir.exists():
-        shutil.rmtree(seg_dir)
-    seg_dir.mkdir()
-
-    # 1. Narration track: each line padded to its slot on the timeline.
-    ins, graph = [], []
-    for i, (_, length) in enumerate(E.slots(durs, PAD_S)):
-        ins += ["-i", str(ws.audio(i + 1))]
-        graph.append(f"[{i}:a]aresample=48000,apad=whole_dur={length:.3f},"
-                     f"atrim=duration={length:.3f}[a{i}]")
-    graph.append("".join(f"[a{i}]" for i in range(n)) + f"concat=n={n}:v=0:a=1[aout]")
-    run(["ffmpeg", "-y", *ins, "-filter_complex", ";".join(graph), "-map", "[aout]",
-         "-c:a", "pcm_s16le", str(out / "narration.wav")])
-
-    # 2. One segment per scene: length fitted, scaled, slow push, never frozen.
-    # Each boundary dissolves for XFADE_S, or not at all where the story asks for a cut.
-    # A segment is only extended by the tail the *next* scene will actually eat.
-    xfades = list(RS.transition_xfades(spec, XFADE_S))[:max(0, n - 1)]
-    xfades += [XFADE_S] * (max(0, n - 1) - len(xfades))
-    seg_lens = E.segment_lengths(durs, PAD_S, xfades)
-    segs = []
-    for i in range(1, n + 1):
-        clip = ws.smooth(i) if smooth else ws.clip(i)
-        seg = seg_dir / f"{i:02d}.mp4"
-        vf = E.segment_filter(ffprobe_duration(clip), seg_lens[i - 1], fw, fh, fps)
-        run(["ffmpeg", "-y", "-i", str(clip), "-vf", vf, "-an", "-t", f"{seg_lens[i - 1]:.3f}",
-             *video_codec_args(nvenc, 17), str(seg)])
-        segs.append(seg)
-
-    # 3. Dissolves (or cuts) between scenes, each landing on the next line's first word.
-    cuts = sum(1 for x in xfades if x == 0)
-    if cuts:
-        log(f"  edit: {cuts} cut(s), {len(xfades) - cuts} dissolve(s)")
-    graph, label = E.xfade_graph(n, E.xfade_offsets(durs, PAD_S), xfades)
-    ins = [a for s in segs for a in ("-i", str(s))]
-    run(["ffmpeg", "-y", *ins, "-filter_complex", graph, "-map", label,
-         *video_codec_args(nvenc, 17), str(out / "picture.mp4")])
-
-    # 4. Captions: the script's words on whisper's timings, the active word highlighted.
-    words_file = out / "audio" / "words.json"
-    heard = json.loads(words_file.read_text()) if words_file.exists() else [[] for _ in durs]
-    words = []
-    for (start, _), sc, d, h in zip(E.slots(durs, PAD_S), spec.scenes, durs, heard):
-        words += E.align_words(sc.narration, h, start, d)
-    (out / "captions.ass").write_text(E.build_ass(E.chunk_words(words, 3), fw, fh),
-                                      encoding="utf-8")
-    (out / "captions_words.json").write_text(json.dumps(words, indent=1))
-
-    # 5. Final: grade + captions; voice + ducked music; loudness -14 LUFS.
-    total = round(sum(d + PAD_S for d in durs), 3)
-    vf = "eq=contrast=1.04:saturation=1.08,subtitles=captions.ass"
-    cmd = ["ffmpeg", "-y", "-i", "picture.mp4", "-i", "narration.wav"]
-    if (out / "music.flac").exists():
-        cmd += ["-i", "music.flac", "-filter_complex",
-                f"[0:v]{vf}[vout];" + E.mix_filter(total, voice="[1:a]", music="[2:a]"),
-                "-map", "[vout]", "-map", "[aout]"]
-    else:
-        cmd += ["-vf", vf, "-af", "loudnorm=I=-14:TP=-1.5:LRA=11", "-map", "0:v", "-map", "1:a"]
-    cmd += [*video_codec_args(nvenc, 19), "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
-            "-movflags", "+faststart", "-t", f"{total:.3f}", "final.mp4"]
-    run(cmd, cwd=out)
-    log(f"  final: {out / 'final.mp4'} ({ffprobe_duration(out / 'final.mp4'):.1f}s)")
+    """Cut, caption, mix and encode. The work itself lives in pipeline/edit.py, which the
+    desktop app now calls too -- this stage is the command line around it."""
+    durs = json.loads((ws.root / "audio" / "durations.json").read_text())
+    EDIT.render_edit(spec, ws, durs, hooks=hooks())
 
 
 STAGE_FN = {"voice": stage_voice, "refs": stage_refs, "keyframes": stage_keyframes,
