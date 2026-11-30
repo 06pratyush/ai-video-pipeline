@@ -343,6 +343,146 @@ def test_spec_from_project_reads_declared_characters():
     assert spec.scenes[0].composition == "{ann} waits"
 
 
+# ------------------------------------------------------- clip settings and the sweep
+#
+# Until v2.1 every clip setting lived inside the Wan workflow JSON and no code path could
+# change one, so the settings most suspected of hurting motion were unmeasurable. These
+# tests pin both halves: that a ClipSettings reaches the sampler, and that passing none
+# leaves the workflow exactly as it is on disk (every pre-v2.1 caller relies on that).
+
+
+def _sweep():
+    """Load scripts/sweep_clip.py, which is a script rather than an importable module."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "sweep_clip", ROOT / "scripts" / "sweep_clip.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _wan_template():
+    from app.backend.pipeline.comfy_client import load_workflow
+    return load_workflow(str(ROOT / "app" / "workflows" / "wan22_ti2v_5b_gguf.json"))
+
+
+def test_clip_settings_reach_the_wan_sampler():
+    from app.backend.pipeline import wan_client
+    tpl = _wan_template()
+    settings = RS.ClipSettings(shift=3.0, cfg=2.5, steps=31, sampler="dpmpp_2m",
+                               scheduler="beta", negative="mush")
+    wf = wan_client.build_workflow(tpl, "a boat", 480, 832, 121, None, 7, settings=settings)
+    sampler = wf["sampler"]["inputs"]
+    assert sampler["cfg"] == 2.5, "cfg never reached the sampler"
+    assert sampler["sampler_name"] == "dpmpp_2m"
+    assert sampler["scheduler"] == "beta"
+    assert sampler["steps"] == 31, "ClipSettings.steps was ignored"
+    assert wf["shift"]["inputs"]["shift"] == 3.0, "flow shift never reached ModelSamplingSD3"
+    assert wf["negative"]["inputs"]["text"] == "mush"
+    # An explicit steps argument is the CLI's --steps override and must still win.
+    wf2 = wan_client.build_workflow(tpl, "a boat", 480, 832, 121, 8, 7, settings=settings)
+    assert wf2["sampler"]["inputs"]["steps"] == 8
+
+
+def test_wan_workflow_is_untouched_without_settings():
+    from app.backend.pipeline import wan_client
+    tpl = _wan_template()
+    wf = wan_client.build_workflow(tpl, "a boat", 480, 832, 121, 20, 7)
+    for node, field in (("sampler", "cfg"), ("sampler", "sampler_name"),
+                        ("sampler", "scheduler"), ("shift", "shift"), ("negative", "text")):
+        assert wf[node]["inputs"][field] == tpl[node]["inputs"][field], (
+            f"{node}.{field} changed when no settings were passed")
+
+
+def test_sweep_grid_is_the_product_of_its_axes():
+    import argparse
+    sweep = _sweep()
+    base = RS.ClipSettings()
+    args = argparse.Namespace(shift=None, cfg="3.5,5.0", steps=None, sampler=None,
+                              seconds=None, pstyle="off,on", neg="keep,trim", rife=None,
+                              default_seconds=3.5)
+    grid = sweep.cells(args, base)
+    assert len(grid) == 8, f"2 x 2 x 2 should be 8 cells, got {len(grid)}"
+    assert len({sweep.slug(c) for c in grid}) == 8, "two cells produced the same slug"
+    # An axis nobody names stays at today's value, so the default run is today's pipeline.
+    plain = argparse.Namespace(shift=None, cfg=None, steps=None, sampler=None, seconds=None,
+                               pstyle=None, neg=None, rife=None, default_seconds=3.5)
+    one = sweep.cells(plain, base)
+    assert len(one) == 1
+    assert one[0]["shift"] == base.shift and one[0]["cfg"] == base.cfg
+    assert one[0]["steps"] == base.steps and one[0]["sampler"] == base.sampler
+    assert one[0]["neg"] == "keep" and one[0]["pstyle"] == "off"
+    assert sweep.settings_for(one[0], base) == base, (
+        "the default cell does not reproduce today's settings")
+
+
+def test_sweep_slug_is_stable_and_safe_as_a_filename():
+    import argparse
+    sweep = _sweep()
+    cell = {"shift": 8.0, "cfg": 5.0, "steps": 20, "sampler": "uni_pc", "seconds": 3.5,
+            "pstyle": "off", "neg": "keep", "rife": "off"}
+    first = sweep.slug(cell)
+    assert first == sweep.slug(dict(cell)), "the slug is not deterministic"
+    assert first == "sh8_cfg5_st20_uni_pc_s3.5_poff_nkeep_roff", first
+    # The slug is a cache key *and* a file name, so a sampler with a slash cannot escape.
+    nasty = sweep.slug({**cell, "sampler": "a/b\c:d"})
+    assert "/" not in nasty and "\\" not in nasty and ":" not in nasty, nasty
+    args = argparse.Namespace(shift=None, cfg=None, steps=None, sampler=None, seconds=None,
+                              pstyle="sometimes", neg=None, rife=None, default_seconds=3.5)
+    try:
+        sweep.cells(args, RS.ClipSettings())
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("an unknown --pstyle value was accepted")
+
+
+def test_sweep_pstyle_axis_is_bug_three_as_a_measurement():
+    """The style suffix is the bug PR 1 removed; here it is an axis, not an argument."""
+    sweep = _sweep()
+    spec = RS.story_to_spec(json.loads(SAMPLE.read_text(encoding="utf-8")))
+    scene = spec.scenes[1]
+    off = sweep.prompt_for({"pstyle": "off"}, scene, spec)
+    on = sweep.prompt_for({"pstyle": "on"}, scene, spec)
+    assert spec.style and spec.style not in off, "pstyle=off still carried the style"
+    assert on.endswith(spec.style), "pstyle=on did not append the style"
+    assert on.startswith(off)
+
+
+def test_sweep_contact_sheet_tiles_without_overlap():
+    sweep = _sweep()
+    w, h = 270, 320
+    spots = sweep.xstack_layout(6, 3, w, h).split("|")
+    assert len(spots) == len(set(spots)) == 6, "two tiles landed on the same spot"
+    assert spots[0] == "0_0" and spots[2] == f"{2 * w}_0" and spots[3] == f"0_{h}"
+
+
+def test_motion_stats_separates_a_static_clip_from_a_moving_one():
+    """The metric's whole job: tell 'nothing happened' apart from 'something moved'."""
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; motion_stats not exercised)")
+        return
+    sweep = _sweep()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        still, moving = tmp / "still.mp4", tmp / "moving.mp4"
+        for src, dest in (("color=c=navy:s=160x160:r=24:d=1", still),
+                          ("testsrc2=s=160x160:r=24:d=1", moving)):
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", src,
+                            "-pix_fmt", "yuv420p", str(dest)], check=True,
+                           capture_output=True)
+        flat, busy = sweep.motion_stats(still), sweep.motion_stats(moving)
+        assert flat["frames_measured"] > 10 and busy["frames_measured"] > 10
+        assert flat["motion_mean"] < 0.1, (
+            f"a single-colour clip measured as moving: {flat['motion_mean']}")
+        assert busy["motion_mean"] > flat["motion_mean"] * 10, (
+            f"a moving clip did not out-measure a still one: {busy} vs {flat}")
+        assert sweep.rank([{"motion_jerk": 2.0}, {"motion_jerk": 0.5},
+                           {"motion_jerk": None}])[0]["motion_jerk"] == 0.5
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = []

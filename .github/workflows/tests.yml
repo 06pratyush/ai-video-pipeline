@@ -76,6 +76,14 @@ jobs:
       - name: Workflow, client, timing, caption and safety suite
         run: python app/backend/tests/test_v2_pipeline.py
 
+      # Added in the same slice as this workflow but by a different pull
+      # request, so it was never listed here: the shared render path's own
+      # suite (prompt construction, the keyframe sidecar, --only, engine
+      # degradation, the clip-settings sweep). It was green locally and
+      # untested in CI, which is the exact gap this workflow exists to close.
+      - name: Shared render path suite
+        run: python app/backend/tests/test_shared_render.py
+
       # Boots the real FastAPI app through TestClient against a throwaway
       # SQLite file (AIVS_DB_PATH), which starts the daemon. There is no
       # Ollama on the runner: ollama_manager.start() finds no binary and
