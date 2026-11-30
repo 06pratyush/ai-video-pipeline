@@ -820,6 +820,62 @@ def test_motion_stats_separates_a_static_clip_from_a_moving_one():
                            {"motion_jerk": None}])[0]["motion_jerk"] == 0.5
 
 
+def test_a_scene_that_names_an_uncast_character_is_warned_about():
+    """Scene 5 drew a sailing ship because it talked about the ark without casting it.
+
+    The render was never wrong in the sense of failing: the cast said one character, so
+    one reference went to the model, and the rest of the sentence was invented. Nothing
+    anywhere said that the scene's own words had asked for more than its cast supplied.
+    """
+    story = _story(scenes=[
+        # Explicit cast, and the text writes a placeholder it leaves out. fill() will
+        # paste BOAT THE VESSEL into the prompt with no reference image behind it.
+        {"narration": "one", "prompt": "{ann} beside {boat}", "motion": "she waves",
+         "cast": ["ann"]},
+        # The key as a plain word rather than a placeholder: a guess, reported quietly.
+        {"narration": "two", "prompt": "the boat at anchor", "motion": "{ann} climbs aboard",
+         "cast": ["ann"]},
+        # Correct: cast matches what the text names. Must stay silent.
+        {"narration": "three", "prompt": "{ann} beside {boat}", "motion": "the sail lifts",
+         "cast": ["ann", "boat"]},
+        # The case this CANNOT catch, pinned so nobody believes otherwise: the character
+        # is described without being named, which is exactly what sample scene 5 does.
+        {"narration": "four", "prompt": "an enormous half-built wooden vessel on dry land",
+         "motion": "{ann} carries a plank", "cast": ["ann"]},
+    ])
+    spec = RS.story_to_spec(story)
+
+    named, implied = RS.uncast_mentions(spec.scenes[0], spec.characters)
+    assert named == ("boat",) and implied == (), (named, implied)
+    named, implied = RS.uncast_mentions(spec.scenes[1], spec.characters)
+    assert named == () and implied == ("boat",), (named, implied)
+    assert RS.uncast_mentions(spec.scenes[2], spec.characters) == ((), ())
+    assert RS.uncast_mentions(spec.scenes[3], spec.characters) == ((), ()), (
+        "a described-but-unnamed character is not detectable by scanning; if this ever "
+        "starts passing, GAP-16 can be closed rather than narrowed")
+
+    warnings = RS.cast_warnings(spec)
+    assert len(warnings) == 2, warnings
+    assert "scene 01" in warnings[0] and "{boat}" in warnings[0], warnings[0]
+    assert "will invent one" in warnings[0], warnings[0]
+    assert "scene 02" in warnings[1] and "'boat'" in warnings[1], warnings[1]
+    assert not any("scene 03" in w or "scene 04" in w for w in warnings), warnings
+
+    # A scene with no explicit cast takes its cast from its placeholders, so it cannot
+    # trip the loud branch however it is written. Only a hand-written cast can.
+    loose = RS.story_to_spec(_story(scenes=[
+        {"narration": "one", "prompt": "{ann} beside {boat}", "motion": "she waves"}]))
+    assert RS.cast_warnings(loose) == [], RS.cast_warnings(loose)
+
+    # And the warning actually reaches a surface: both of them log through Hooks.
+    said: list[str] = []
+    ws = _ws()
+    with _no_gpu():
+        ST.ensure_keyframes(spec, ws, ST.Hooks(log=said.append),
+                            sheets=ST.ensure_sheets(spec, ws))
+    assert any("WARNING" in line and "scene 01" in line for line in said), said
+
+
 def test_sweep_seeds_are_replicates_and_a_cell_is_a_distribution():
     """A seed is averaged over, never chosen between, and the table must say so.
 
