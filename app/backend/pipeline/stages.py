@@ -264,7 +264,8 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                        f"Generating scene {sc.index}/{len(spec.scenes)}...")
         path = wan.generate(prompt=prompt, output_dir=str(ws.clip_raw()), width=width,
                             height=height, num_frames=frames, steps=spec.clip.steps,
-                            seed=sc.clip_seed, start_image=str(start) if start else None)
+                            seed=sc.clip_seed, start_image=str(start) if start else None,
+                            settings=spec.clip)
         Path(path).replace(dest)
         ws.smooth(sc.index).unlink(missing_ok=True)  # stale the moment the clip changes
         hooks.log(f"  clip {sc.index:02d}: {frames} frames"
