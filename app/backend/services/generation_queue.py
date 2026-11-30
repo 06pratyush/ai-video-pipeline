@@ -360,8 +360,16 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             span = {"refs": 0.02, "keyframes": 0.04, "clips": 0.40, "smooth": 0.04}.get(stage, 0.1)
             _emit(project_id, stage, base + span * fraction, "running", message)
 
+        def _warn(m: str):
+            # A warning on the daemon's stdout is a warning nobody reads, so it also goes
+            # down the channel the interface is already listening to. Status and progress
+            # are left exactly where the stage had them: this reports, it does not advance.
+            print(f"[QUEUE]{m}")
+            _emit(project_id, "warning", 0.0, "running", m.strip())
+
         hooks = stages.Hooks(
             log=lambda m: print(f"[QUEUE]{m}"),
+            warn=_warn,
             progress=_progress,
             cancelled=lambda: _is_cancelled(queue_item_id),
             on_artifact=_record,

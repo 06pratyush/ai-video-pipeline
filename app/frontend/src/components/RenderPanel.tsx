@@ -7,7 +7,7 @@ import { api, ComputeBackend, RenderOpts } from '@/api/backend'
 export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () => void } = {}) {
   const project    = useActiveProject()
   const { skills } = useModelStore()
-  const { startGeneration, progress } = useQueueStore()
+  const { startGeneration, progress, warnings } = useQueueStore()
 
   const activeSkill = skills.find((s) => s.id === project?.skill_id) ?? null
 
@@ -45,6 +45,10 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
   }
 
   const prog      = progress[project.id]
+  // Warnings outlive the stage that raised them: a cast problem is reported while the
+  // keyframes are drawn, but it is the finished film it explains, so it stays on screen
+  // after the run as well.
+  const warns     = warnings[project.id] || []
   const isRunning = project.status === 'running' || project.status === 'queued'
   const isDone    = project.status === 'done'
   const isError   = project.status === 'error'
@@ -93,6 +97,23 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
             />
           </div>
           <p className="text-xs text-text-muted">{prog.message}</p>
+        </div>
+      )}
+
+      {warns.length > 0 && (
+        <div className="card border border-amber-500/40">
+          <p className="text-sm font-medium text-text-primary mb-1">
+            {warns.length === 1 ? 'A scene may be missing a character' : 'Some scenes may be missing characters'}
+          </p>
+          <ul className="list-disc pl-4 space-y-1">
+            {warns.map((w, i) => (
+              <li key={i} className="text-xs text-text-muted">{w.replace(/^\s*WARNING:\s*/, '')}</li>
+            ))}
+          </ul>
+          <p className="text-xs text-text-muted mt-2">
+            The render still finished. Cast the character on the Cast tab so its reference
+            sheet is used, and that scene will stop inventing one.
+          </p>
         </div>
       )}
 

@@ -505,6 +505,52 @@ def test_only_compute_backend_reads_the_remote_config():
             assert f.name == "stages.py", f"{f.name} imports compute_backend"
 
 
+def test_a_warning_reaches_the_app_without_clobbering_its_progress_bar():
+    """The two ends of the warning channel agree on one string, and on what it is not.
+
+    The queue emits a cast warning with the stage ``warning``; the store must route that
+    into its own list and return, because ``progress`` holds only the latest message per
+    project. Written there, a warning would blank the bar to 0% and leave it reading
+    "warning" until the next real event -- during a keyframe render, a minute later.
+
+    Both halves are pinned because the string is the whole contract. Rename it on either
+    side and nothing fails: the daemon keeps logging, the app keeps rendering, and the
+    warning silently stops arriving, which is the failure mode it exists to end.
+    """
+    queue = (ROOT / "app/backend/services/generation_queue.py").read_text(encoding="utf-8")
+    assert '_emit(project_id, "warning"' in queue, (
+        "the queue no longer emits warnings on the stage the app listens for")
+    assert "warn=_warn" in queue, "Hooks.warn is not wired, so warnings fall back to stdout"
+
+    store = (ROOT / "app/frontend/src/stores/queueStore.ts").read_text(encoding="utf-8")
+    assert "msg.stage === 'warning'" in store, "the store no longer recognises a warning"
+    assert "warnings: Record<string, string[]>" in store, "the warnings list is gone"
+    # The invariant is an ordering, not a shape: the warning is recognised, and the
+    # function leaves, before anything writes to `progress`.
+    at_warning = store.index("msg.stage === 'warning'")
+    at_progress = store.index("progress: { ...s.progress")
+    assert at_warning < at_progress, (
+        "the progress write comes first, so a warning reaches the bar before the branch "
+        "that was meant to catch it")
+    # A bare `return` on its own line, not any return: the branch also contains
+    # `return had.includes(text)` inside a set() callback, and substring-matching
+    # "return" passes on code with the guard deleted. Checked by deleting it.
+    between = [ln.strip() for ln in store[at_warning:at_progress].splitlines()]
+    assert "return" in between, (
+        "no bare return between recognising a warning and writing to `progress`: the "
+        "warning falls through and blanks the bar")
+
+    # And a surface that sets no `warn` still sees warnings, rather than losing them.
+    from app.backend.pipeline import stages as ST
+    said = []
+    assert ST.Hooks(log=said.append).warn is None
+    ST.Hooks(log=said.append).warning("fell back")
+    assert said == ["fell back"], said
+    loud = []
+    ST.Hooks(log=said.append, warn=loud.append).warning("own channel")
+    assert loud == ["own channel"] and said == ["fell back"], (loud, said)
+
+
 def test_render_opts_models_do_not_diverge():
     """/generation and /batch take the same options object, because they used not to."""
     from app.backend.routes import batch as B
