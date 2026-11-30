@@ -18,7 +18,7 @@
   "music": "warm hopeful orchestral film score, gentle strings, soft piano, warm french horn, major key, uplifting, tender, storybook, children's animated film, slow tempo, instrumental",
   "music_seed": 11,
   "smooth": true,
-  "upscale": false,
+  "upscale": true,
   "scenes": [
     {
       "narration": "Long ago, the world had filled with violence, and people had forgotten God.",

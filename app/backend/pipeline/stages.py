@@ -256,7 +256,10 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
             start = candidate if Path(candidate).exists() else None
 
         line = durations[sc.index - 1] if durations and len(durations) >= sc.index else 3.0
-        seconds = min(line + PAD_S + XFADE_S, spec.clip.max_seconds)
+        # A scene the next one cuts into needs no dissolve tail, so it renders shorter:
+        # less GPU time, and less clip for the model to lose coherence over.
+        seconds = min(line + PAD_S + render_spec.clip_tail(sc, XFADE_S),
+                      spec.clip.max_seconds)
         frames = frames_for_seconds(seconds)
         prompt = render_spec.clip_prompt(sc, spec, has_start_image=start is not None)
 

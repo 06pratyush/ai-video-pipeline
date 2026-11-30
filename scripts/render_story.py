@@ -196,7 +196,11 @@ def stage_edit(spec: RS.RenderSpec, ws: ST.Workspace, **_):
          "-c:a", "pcm_s16le", str(out / "narration.wav")])
 
     # 2. One segment per scene: length fitted, scaled, slow push, never frozen.
-    seg_lens = E.segment_lengths(durs, PAD_S, XFADE_S)
+    # Each boundary dissolves for XFADE_S, or not at all where the story asks for a cut.
+    # A segment is only extended by the tail the *next* scene will actually eat.
+    xfades = list(RS.transition_xfades(spec, XFADE_S))[:max(0, n - 1)]
+    xfades += [XFADE_S] * (max(0, n - 1) - len(xfades))
+    seg_lens = E.segment_lengths(durs, PAD_S, xfades)
     segs = []
     for i in range(1, n + 1):
         clip = ws.smooth(i) if smooth else ws.clip(i)
@@ -206,8 +210,11 @@ def stage_edit(spec: RS.RenderSpec, ws: ST.Workspace, **_):
              *video_codec_args(nvenc, 17), str(seg)])
         segs.append(seg)
 
-    # 3. Dissolves between scenes, each one landing on the next line's first word.
-    graph, label = E.xfade_graph(n, E.xfade_offsets(durs, PAD_S), XFADE_S)
+    # 3. Dissolves (or cuts) between scenes, each landing on the next line's first word.
+    cuts = sum(1 for x in xfades if x == 0)
+    if cuts:
+        log(f"  edit: {cuts} cut(s), {len(xfades) - cuts} dissolve(s)")
+    graph, label = E.xfade_graph(n, E.xfade_offsets(durs, PAD_S), xfades)
     ins = [a for s in segs for a in ("-i", str(s))]
     run(["ffmpeg", "-y", *ins, "-filter_complex", graph, "-map", label,
          *video_codec_args(nvenc, 17), str(out / "picture.mp4")])

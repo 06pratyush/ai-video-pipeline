@@ -240,6 +240,53 @@ def test_timeline_adds_up_and_dissolves_land_on_line_starts():
     assert abs((sum(segs) - xf * (len(durs) - 1)) - sum(d + pad for d in durs)) < 1e-6
 
 
+def test_per_scene_transitions_cut_without_breaking_the_timeline():
+    """A cut and a dissolve in one chain, and the film still ends where the voice does.
+
+    xfade cannot take duration=0, so a cut is a concat instead. The two filters consume
+    their inputs differently -- xfade eats the previous segment's tail, concat appends --
+    which is exactly why a cut segment is not extended in the first place.
+    """
+    durs, pad, xf = [5.62, 4.47, 5.15], 0.35, 0.4
+    xfades = [xf, 0.0]                      # scene 2 cuts into scene 3
+    segs = E.segment_lengths(durs, pad, xfades)
+    assert segs == [5.97 + xf, 4.82, 5.5], segs
+    assert segs[1] == round(durs[1] + pad, 3), "a segment before a cut was given a tail"
+    # One dissolve of xf is the only overlap, so the total is still the narration timeline.
+    assert abs((sum(segs) - xf) - sum(d + pad for d in durs)) < 1e-6
+    graph, label = E.xfade_graph(3, E.xfade_offsets(durs, pad), xfades)
+    assert "xfade=transition=fade:duration=0.400" in graph
+    assert "concat=n=2:v=1:a=0[vout]" in graph and label == "[vout]"
+    # A scalar still means "dissolve everywhere", which every pre-v2.1 caller passes.
+    assert "concat" not in E.xfade_graph(3, E.xfade_offsets(durs, pad), xf)[0]
+    # And the wrong number of boundaries is refused rather than silently padded.
+    try:
+        E.xfade_graph(3, E.xfade_offsets(durs, pad), [xf])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a short transition list was accepted")
+    if not shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the mixed chain was not rendered)")
+        return
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        out = str(Path(tmp) / "mixed.mp4")
+        ins = []
+        for length in segs:
+            ins += ["-f", "lavfi", "-t", f"{length:.3f}",
+                    "-i", f"testsrc2=s=160x288:r=24"]
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", graph,
+                            "-map", label, "-pix_fmt", "yuv420p", out],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                "-of", "csv=p=0", out], capture_output=True, text=True)
+        total = float(probe.stdout.strip())
+        want = sum(d + pad for d in durs)
+        assert abs(total - want) < 0.1, f"mixed chain ran {total:.3f}s, wanted {want:.3f}s"
+
+
 def test_align_words_keeps_script_text_with_whisper_timing():
     heard = [{"word": "Long", "start": 0.1, "end": 0.4}, {"word": "ago,", "start": 0.45, "end": 0.8},
              {"word": "peeple", "start": 0.9, "end": 1.2}, {"word": "forgot", "start": 1.3, "end": 1.7}]

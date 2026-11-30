@@ -26,9 +26,30 @@ def slots(durations: list[float], pad: float) -> list[tuple[float, float]]:
     return out
 
 
-def segment_lengths(durations: list[float], pad: float, xfade: float) -> list[float]:
+def boundary_xfades(n: int, xfade) -> list[float]:
+    """The ``n - 1`` dissolve lengths between ``n`` scenes. ``0.0`` is a cut.
+
+    A scalar means every boundary dissolves for that long, which is what the whole v2 edit
+    assumed. A list gives one value per boundary, so a story can cut where a dissolve would
+    only be hiding an incoherent clip.
+    """
+    want = max(0, n - 1)
+    if isinstance(xfade, (int, float)):
+        return [float(xfade)] * want
+    out = [float(x) for x in xfade]
+    if len(out) != want:
+        raise ValueError(f"{n} scenes need {want} transition value(s), got {len(out)}")
+    return out
+
+
+def segment_lengths(durations: list[float], pad: float, xfade) -> list[float]:
+    """How long each rendered segment must be: its slot, plus the tail the next one eats.
+
+    A segment followed by a cut is not extended -- there is no overlap to supply.
+    """
     lens = [d + pad for d in durations]
-    return [round(l + (xfade if i < len(lens) - 1 else 0.0), 3) for i, l in enumerate(lens)]
+    tails = boundary_xfades(len(lens), xfade) + [0.0]
+    return [round(l + tails[i], 3) for i, l in enumerate(lens)]
 
 
 def xfade_offsets(durations: list[float], pad: float) -> list[float]:
@@ -179,15 +200,27 @@ def segment_filter(clip_len: float, seg_len: float, out_w: int, out_h: int, fps:
     )
 
 
-def xfade_graph(n: int, offsets: list[float], xfade: float) -> tuple[str, str]:
-    """filter_complex chaining ``n`` inputs with dissolves. Returns (graph, output label)."""
+def xfade_graph(n: int, offsets: list[float], xfade) -> tuple[str, str]:
+    """filter_complex chaining ``n`` inputs. Returns (graph, output label).
+
+    A boundary with a dissolve uses ``xfade``, which consumes the previous segment's extra
+    tail; a boundary with none uses ``concat``, which simply appends. ``xfade`` rejects
+    ``duration=0``, so a cut cannot be written as a zero-length dissolve -- but a cut
+    segment carries no tail either, so both cases leave the running length equal to the
+    narration timeline and either filter can sit at any boundary of the same chain.
+    """
     if n == 1:
         return "[0:v]null[vout]", "[vout]"
+    durations = boundary_xfades(n, xfade)
     parts, prev = [], "[0:v]"
     for i in range(1, n):
         out = "[vout]" if i == n - 1 else f"[x{i}]"
-        parts.append(f"{prev}[{i}:v]xfade=transition=fade:duration={xfade:.3f}:"
-                     f"offset={offsets[i - 1]:.3f}{out}")
+        d = durations[i - 1]
+        if d > 0:
+            parts.append(f"{prev}[{i}:v]xfade=transition=fade:duration={d:.3f}:"
+                         f"offset={offsets[i - 1]:.3f}{out}")
+        else:
+            parts.append(f"{prev}[{i}:v]concat=n=2:v=1:a=0{out}")
         prev = out
     return ";".join(parts), "[vout]"
 
