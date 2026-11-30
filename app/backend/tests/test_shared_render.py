@@ -391,6 +391,131 @@ def test_spec_from_project_reads_declared_characters():
     assert spec.scenes[0].composition == "{ann} waits"
 
 
+# ------------------------------------------------- camera words, closing stills, OTIO
+
+
+@contextmanager
+def _no_wan():
+    """Swap WanVideoClient for a stub that records which workflow it was built with."""
+    from app.backend.pipeline import wan_client as WC
+    real = WC.WanVideoClient
+    calls: list[dict] = []
+
+    class _FakeWan:
+        def __init__(self, workflow_path=WC.DEFAULT_WORKFLOW, comfyui_url=None, session=None):
+            self.workflow = workflow_path
+
+        def generate(self, prompt, output_dir, **kw):
+            dest = Path(output_dir) / f"fake_{len(calls)}.mp4"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"\x00")
+            calls.append({"workflow": self.workflow, "prompt": prompt, **kw})
+            return str(dest)
+
+    WC.WanVideoClient = _FakeWan
+    try:
+        yield calls
+    finally:
+        WC.WanVideoClient = real
+
+
+def test_named_camera_moves_become_the_same_words_every_time():
+    """A move named once is a move described identically in every scene that names it."""
+    spec = RS.story_to_spec(_story())
+    for key, words in RS.CAMERA_MOVES.items():
+        sc = RS.SceneSpec(index=1, narration="n", composition="c", motion="he turns",
+                          camera=key.upper() + "  ")          # case and space tolerated
+        assert RS.camera_phrase(sc) == words, key
+        prompt = RS.clip_prompt(sc, spec, has_start_image=True)
+        assert words in prompt
+        assert key not in prompt, f"the raw key {key!r} leaked into the prompt"
+    # Free text is still free text, so stories written before this keep working.
+    free = RS.SceneSpec(index=1, narration="n", composition="c", motion="he turns",
+                        camera="handheld, drifting slightly")
+    assert RS.camera_phrase(free) == "handheld, drifting slightly"
+    # And a scene with no camera says nothing about one.
+    quiet = RS.SceneSpec(index=1, narration="n", composition="c", motion="he turns")
+    assert RS.camera_phrase(quiet) is None
+    assert RS.clip_prompt(quiet, spec, has_start_image=True) == "he turns"
+
+
+def test_every_scene_renders_through_the_one_verified_workflow():
+    """Only wan22_ti2v_5b_gguf.json ships, because it is the only one that was rendered.
+
+    ComfyUI also has WanCameraImageToVideo and WanFirstLastFrameToVideo built in, and
+    workflows using them pass the /object_info check that doctor.py runs -- that check only
+    proves the node classes load. Rendering through them with Wan2.2 TI2V-5B does not work:
+    the camera node raises on a tensor built at Wan2.1's VAE stride, and the first/last
+    frame node returns a clip with no relation to either conditioning image. Both were
+    deleted after being rendered. This test is here so neither comes back untested.
+    """
+    from app.backend.pipeline import wan_client as WC
+    shipped = sorted(p.name for p in (ROOT / "app" / "workflows").glob("wan*.json"))
+    assert shipped == ["wan22_ti2v_5b_gguf.json"], shipped
+    assert WC.DEFAULT_WORKFLOW.endswith(shipped[0])
+
+    spec = RS.story_to_spec(_story())
+    ws = _ws()
+    with _no_gpu():
+        ST.ensure_keyframes(spec, ws, sheets=ST.ensure_sheets(spec, ws))
+        with _no_wan() as clips:
+            ST.ensure_clips(spec, ws, durations=[3.0, 3.0])
+    assert len(clips) == 2
+    for call in clips:
+        assert call["workflow"] == WC.DEFAULT_WORKFLOW, call["workflow"]
+        assert call["start_image"], "a keyframe existed but was not used to lead the clip"
+        assert "end_image" not in call and "camera" not in call
+
+
+def test_a_story_asking_for_a_closing_still_is_told_why_it_cannot_have_one():
+    """Silently ignoring keyframe_end would let someone author a scene that never works."""
+    story = _story()
+    story["scenes"][0]["keyframe_end"] = "{ann} on the dock, the rope now untied"
+    try:
+        RS.story_to_spec(story)
+        raise AssertionError("keyframe_end was accepted")
+    except RS.SpecError as e:
+        text = str(e).lower()
+        assert "keyframe_end" in text and "scene 1" in text, str(e)
+        # The message has to say why, or it reads as an arbitrary restriction.
+        assert "ti2v-5b" in text or "first" in text, str(e)
+
+
+def test_otio_export_lands_every_clip_on_its_slot():
+    """The .otio and the .mp4 come from one set of numbers, so they cannot disagree."""
+    from app.backend.pipeline import otio_export as OT
+    from app.backend.pipeline import story_edit as E
+    durs, pad, rate = [5.625, 4.475, 5.15, 6.5], 0.35, 48.0
+    xfades = [0.4, 0.0, 0.4]                     # scene 2 cuts into scene 3
+    slots = E.slots(durs, pad)
+    timeline = OT.build_timeline(
+        "demo", [(f"scene {i:02d}", Path(f"clips/{i:02d}.mp4"), length)
+                 for i, (_, length) in enumerate(slots, 1)],
+        xfades, rate, narration=Path("narration.wav"))
+    starts = OT.clip_starts(timeline)
+    for got, (want, _) in zip(starts, slots):
+        # Whole frames, so each start may sit up to half a frame off its exact second.
+        assert abs(got - want) <= 0.5 / rate, f"clip at {got}s, slot starts at {want}s"
+    # Rounding must not accumulate: the last clip still ends on the narration timeline.
+    track = timeline["tracks"]["children"][0]["children"]
+    total = sum(c["source_range"]["duration"]["value"] for c in track
+                if c["OTIO_SCHEMA"].startswith("Clip")) / rate
+    assert abs(total - sum(d + pad for d in durs)) <= 0.5 / rate, total
+    # One transition per dissolve and none per cut, each beginning on the cut itself.
+    kinds = [c["OTIO_SCHEMA"] for c in track]
+    assert kinds.count("Transition.1") == 2, kinds
+    dissolve = next(c for c in track if c["OTIO_SCHEMA"] == "Transition.1")
+    assert dissolve["in_offset"]["value"] == 0
+    assert dissolve["out_offset"]["value"] == round(0.4 * rate)
+    assert timeline["metadata"]["ai_video_studio"] == {
+        "fps": rate, "scenes": 4, "cuts": 1, "dissolves": 2}
+    # Audio rides alongside, and every media reference is a real URL.
+    assert [t["name"] for t in timeline["tracks"]["children"]] == ["Video", "Narration"]
+    for c in track:
+        if c["OTIO_SCHEMA"].startswith("Clip"):
+            assert c["media_reference"]["target_url"].startswith("file:")
+
+
 # ------------------------------------------------------- clip settings and the sweep
 #
 # Until v2.1 every clip setting lived inside the Wan workflow JSON and no code path could
