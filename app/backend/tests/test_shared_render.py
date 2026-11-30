@@ -809,6 +809,61 @@ def test_motion_stats_separates_a_static_clip_from_a_moving_one():
                            {"motion_jerk": None}])[0]["motion_jerk"] == 0.5
 
 
+def test_motion_stats_tells_an_exposure_pulse_from_a_morph():
+    """A brightness flash raises motion_jerk as hard as a morph; bright_sd is the tell.
+
+    This is the hole that let the v2.1 verification render be misread: scene 13 took the
+    worst jerk in the film from a clip whose subject never deformed and whose middle
+    frames carried a whole-image flash. The two clips here are the extreme cases -- one
+    changes only its exposure and nothing else, the other moves at a steady exposure --
+    and the metric has to tell them apart, because the jerk alone cannot.
+    """
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the exposure discriminator is not exercised)")
+        return
+    sweep = _sweep()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        pulse, moving = tmp / "pulse.mp4", tmp / "moving.mp4"
+        # A solid colour fading in and out: every pixel changes together, no geometry at
+        # all. Whatever jerk this scores is purely exposure, by construction.
+        builds = (
+            ("color=c=gray:s=160x160:r=24:d=2,"
+             "fade=t=in:st=0:d=1,fade=t=out:st=1:d=1", pulse),
+            ("testsrc2=s=160x160:r=24:d=2", moving),
+        )
+        for src, dest in builds:
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", src,
+                            "-pix_fmt", "yuv420p", str(dest)], check=True,
+                           capture_output=True)
+        flash, busy = sweep.motion_stats(pulse), sweep.motion_stats(moving)
+
+        for name, got in (("pulse", flash), ("moving", busy)):
+            for key in ("motion_mean", "motion_jerk", "bright_sd", "bright_range"):
+                assert got.get(key) is not None, f"{name} is missing {key}: {got}"
+
+        assert flash["bright_sd"] > sweep.BRIGHT_MOVED, (
+            f"a clip that only changes brightness measured a steady exposure: {flash}")
+        assert busy["bright_sd"] < flash["bright_sd"], (
+            f"moving geometry moved the exposure more than a fade did: {busy} vs {flash}")
+        assert sweep.reading(flash).startswith("exposure"), (
+            f"a pure brightness fade did not read as exposure: {sweep.reading(flash)} "
+            f"from {flash}")
+        assert not sweep.reading(busy).startswith("exposure"), (
+            f"steady-exposure motion read as exposure: {sweep.reading(busy)} from {busy}")
+
+        # And the rule itself, on the numbers the real render produced: scene 13's two
+        # sweep cells, which differ only in whether the style suffix was appended.
+        poff = {"motion_jerk": 5.8174, "bright_sd": 12.697}
+        pon = {"motion_jerk": 1.3738, "bright_sd": 1.039}
+        assert sweep.reading(poff) == "exposure", sweep.reading(poff)
+        assert sweep.reading(pon) == "calm", sweep.reading(pon)
+        assert sweep.reading({"motion_jerk": 4.0, "bright_sd": 0.5}) == "morph suspect"
+        assert sweep.reading({"motion_jerk": None, "bright_sd": 1.0}) == "-"
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = []

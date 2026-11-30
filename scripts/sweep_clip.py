@@ -16,17 +16,30 @@ the one-cell default run reproduces the current pipeline exactly. Outputs land i
     contact.mp4 / contact.png  every cell tiled, for looking at them side by side
     index.md                   the table, sorted by motion_jerk
 
-The two measurements, both from FFmpeg (no new dependency). Frame differences are taken
-with ``tblend=all_mode=difference`` and their mean luma read per frame:
+The measurements, all from FFmpeg (no new dependency). Frame differences are taken with
+``tblend=all_mode=difference`` and their mean luma read per frame; a second pass reads the
+mean luma of the frames themselves:
 
     motion_mean   average of those per-frame means. Near zero means Wan returned a static
                   frame -- the failure that looks like "nothing happens".
     motion_jerk   standard deviation of the same series. Coherent motion gives a smooth
                   curve and a small number; morphing and frame-mixing give spikes and a
-                  large one. This is the number that catches "the frames were mixing".
+                  large one. This is the number that was meant to catch "the frames were
+                  mixing", and on its own it cannot: see below.
+    bright_sd     standard deviation of the raw frames' own mean luma, and
+    bright_range  the span between the darkest and brightest frame. Together these say
+                  whether the clip's exposure moved.
 
-Neither is a quality score. They separate "static", "smooth" and "thrashing" so there is
-something to sort by before you watch the contact sheet; the picture decides.
+**Never read the jerk without the spread.** ``motion_jerk`` collapses each frame
+difference to one number, so a whole-frame brightness pulse raises it exactly as much as a
+face dissolving. The v2.1 verification render proved this the expensive way: scene 13 took
+the worst jerk in the film, 5.82 against a baseline 0.45, from a clip whose character never
+deformed and whose middle frames carried a flash. High jerk with a *low* ``bright_sd`` is a
+morph suspect; high jerk beside a high ``bright_sd`` is a lighting artefact.
+
+None of them is a quality score. They separate "static", "smooth", "thrashing" and
+"flickering" so there is something to sort by before you watch the contact sheet; the
+picture decides.
 
 A cell is cached by its slug: re-running skips cells whose MP4 already exists, so a grid
 can be grown a few cells at a time. Nothing here writes settings back into a workflow or a
@@ -143,18 +156,42 @@ def prompt_for(cell: dict, scene: RS.SceneSpec, spec: RS.RenderSpec) -> str:
 _YAVG = re.compile(r"YAVG=([0-9.]+)")
 
 
-def motion_stats(video: Path) -> dict:
-    """Mean and standard deviation of successive-frame difference, via FFmpeg only."""
-    graph = ("tblend=all_mode=difference,signalstats,"
-             "metadata=print:key=lavfi.signalstats.YAVG:file=-")
+_DIFF_GRAPH = ("tblend=all_mode=difference,signalstats,"
+               "metadata=print:key=lavfi.signalstats.YAVG:file=-")
+_RAW_GRAPH = "signalstats,metadata=print:key=lavfi.signalstats.YAVG:file=-"
+
+
+def _yavg(video: Path, graph: str) -> list[float]:
+    """Per-frame mean luma under one filter graph, as a plain list of floats."""
     out = FT.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", graph, "-f", "null", "-"])
-    series = [float(m) for m in _YAVG.findall(out.stdout)]
-    if not series:
-        return {"motion_mean": None, "motion_jerk": None, "frames_measured": 0}
+    return [float(m) for m in _YAVG.findall(out.stdout)]
+
+
+def motion_stats(video: Path) -> dict:
+    """Motion and exposure, via FFmpeg only. Never report the jerk without the spread.
+
+    Two passes, because one cannot answer the question. The difference pass gives
+    ``motion_mean`` and ``motion_jerk``; the raw pass gives ``bright_sd`` and
+    ``bright_range``, which exist solely to say *what kind* of change the jerk saw.
+
+    ``motion_jerk`` reduces each frame difference to a single number, its mean luma, so a
+    whole-frame brightness pulse moves it exactly as hard as a face dissolving. That is not
+    a theoretical worry: in the v2.1 verification render, scene 13 scored the worst jerk in
+    the film (5.82) with a subject that never deformed and a flash in the middle of the
+    clip. A pulse moves the raw frame's own luma; a morph at constant exposure does not. So
+    a cell is a morph suspect only when the jerk is high *and* ``bright_sd`` is low, and a
+    high jerk beside a high ``bright_sd`` is a lighting artefact wearing a morph's number.
+    """
+    diff, raw = _yavg(video, _DIFF_GRAPH), _yavg(video, _RAW_GRAPH)
+    if not diff:
+        return {"motion_mean": None, "motion_jerk": None, "bright_sd": None,
+                "bright_range": None, "frames_measured": 0}
     return {
-        "motion_mean": round(statistics.fmean(series), 4),
-        "motion_jerk": round(statistics.pstdev(series) if len(series) > 1 else 0.0, 4),
-        "frames_measured": len(series),
+        "motion_mean": round(statistics.fmean(diff), 4),
+        "motion_jerk": round(statistics.pstdev(diff) if len(diff) > 1 else 0.0, 4),
+        "bright_sd": round(statistics.pstdev(raw), 4) if len(raw) > 1 else 0.0,
+        "bright_range": round(max(raw) - min(raw), 4) if raw else 0.0,
+        "frames_measured": len(diff),
     }
 
 
@@ -265,6 +302,23 @@ def _secs(v) -> str:
     return "-" if v is None else f"{v:.0f}s"
 
 
+# Thresholds for the one-word reading, not for any decision. They are deliberately
+# generous: the reading exists to stop someone calling an exposure pulse a morph, which is
+# what happened before these two numbers were measured together. The picture still decides.
+JERK_ACTIVE = 2.0   # above this, something is happening frame to frame
+BRIGHT_MOVED = 3.0  # above this, the clip's own exposure is what moved
+
+
+def reading(r: dict) -> str:
+    """One word for what the jerk is actually seeing, from the jerk and the spread."""
+    jerk, bright = r.get("motion_jerk"), r.get("bright_sd")
+    if jerk is None or bright is None:
+        return "-"
+    if bright > BRIGHT_MOVED:
+        return "exposure" if jerk > JERK_ACTIVE else "exposure drift"
+    return "morph suspect" if jerk > JERK_ACTIVE else "calm"
+
+
 def rank(results: list[dict]) -> list[dict]:
     """Calmest motion first; cells that could not be measured go last."""
     return sorted(results, key=lambda r: (r.get("motion_jerk") is None,
@@ -281,11 +335,14 @@ def write_index(dest: Path, scene: RS.SceneSpec, results: list[dict]) -> None:
         f"- cells: {len(results)}",
         "",
         "`motion_mean` near zero means a static frame. `motion_jerk` is the spread of the",
-        "frame-to-frame difference: low is coherent motion, high is morphing. Sorted by jerk.",
+        "frame-to-frame difference. **Read it with `bright_sd`, never alone:** the jerk",
+        "rises the same way for a morph and for a whole-frame brightness pulse, so a cell",
+        "is a morph suspect only when its jerk is high and its `bright_sd` is low. The",
+        "`reading` column applies that rule. Sorted by jerk.",
         "",
         "| cell | shift | cfg | steps | sampler | s | pstyle | neg "
-        "| motion_mean | motion_jerk | wall |",
-        "|---|---|---|---|---|---|---|---|---|---|---|",
+        "| motion_mean | motion_jerk | bright_sd | bright_range | reading | wall |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in ranked:
         c = r["cell"]
@@ -293,7 +350,8 @@ def write_index(dest: Path, scene: RS.SceneSpec, results: list[dict]) -> None:
             f"| `{r['slug']}` | {c['shift']:g} | {c['cfg']:g} | {c['steps']} | {c['sampler']} "
             f"| {c['seconds']:g} | {c['pstyle']} | {c['neg']} "
             f"| {_num(r.get('motion_mean'))} | {_num(r.get('motion_jerk'))} "
-            f"| {_secs(r.get('wall_s'))} |")
+            f"| {_num(r.get('bright_sd'))} | {_num(r.get('bright_range'))} "
+            f"| {reading(r)} | {_secs(r.get('wall_s'))} |")
     best = ranked[0] if ranked else None
     if best and best.get("motion_jerk") is not None:
         fragment = {"clip": {"shift": best["cell"]["shift"], "cfg": best["cell"]["cfg"],
@@ -426,8 +484,18 @@ def main() -> None:
         name = slug(cell)
         dest, meta = out / f"{name}.mp4", out / f"{name}.json"
         if dest.exists() and meta.exists():
-            results.append(json.loads(meta.read_text()))
-            log(f"  [{i}/{len(grid)}] {name}: reused")
+            record = json.loads(meta.read_text())
+            # A cell cached before a measurement existed would report a blank column
+            # forever, which is worse than no column at all. Re-measuring is two FFmpeg
+            # passes over a five-second clip and no GPU, so just do it and rewrite.
+            if any(record.get(k) is None for k in ("motion_mean", "bright_sd")):
+                record.update(motion_stats(dest))
+                meta.write_text(json.dumps(record, indent=1), encoding="utf-8")
+                log(f"  [{i}/{len(grid)}] {name}: reused, re-measured "
+                    f"(bright_sd={_num(record['bright_sd'])} -> {reading(record)})")
+            else:
+                log(f"  [{i}/{len(grid)}] {name}: reused")
+            results.append(record)
             continue
         if wan is None:
             ST.connect(spec)
@@ -454,7 +522,8 @@ def main() -> None:
         meta.write_text(json.dumps(record, indent=1), encoding="utf-8")
         results.append(record)
         log(f"      {wall:.0f}s  motion_mean={_num(record['motion_mean'])} "
-            f"motion_jerk={_num(record['motion_jerk'])}")
+            f"motion_jerk={_num(record['motion_jerk'])} "
+            f"bright_sd={_num(record['bright_sd'])} -> {reading(record)}")
 
     write_index(out / "index.md", scene, results)
     shown = [r for r in results if Path(r["clip"]).exists()]
