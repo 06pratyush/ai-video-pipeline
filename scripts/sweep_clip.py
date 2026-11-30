@@ -166,8 +166,15 @@ def _font() -> str | None:
 
 
 def escape_drawtext(path: str) -> str:
-    """A font path inside a filter graph: forward slashes, and the drive colon escaped."""
-    return path.replace("\\", "/").replace(":", r"\\:")
+    """A font path inside a filter graph: forward slashes, and the drive colon escaped once.
+
+    Exactly one backslash. The graph is handed to FFmpeg as a single argument with no shell
+    in between, so only FFmpeg's filtergraph parser is escaping anything; doubling the
+    backslash (which is what you need when a shell sees it first) makes FFmpeg read an
+    escaped backslash followed by a bare colon, and the colon then ends the option:
+    "No option name near '/Windows/Fonts/arial.ttf:text=...'".
+    """
+    return path.replace("\\", "/").replace(":", r"\:")
 
 
 def tile_size(sample: Path, tile_h: int = TILE_H) -> tuple[int, int]:
@@ -185,6 +192,22 @@ def tile_size(sample: Path, tile_h: int = TILE_H) -> tuple[int, int]:
 def xstack_layout(count: int, cols: int, w: int, h: int) -> str:
     """Pixel offsets for an ``xstack`` grid of identically sized tiles."""
     return "|".join(f"{(k % cols) * w}_{(k // cols) * h}" for k in range(count))
+
+
+def short_labels(cells: list[dict]) -> list[str]:
+    """Caption each tile with only the axes that actually differ across the grid.
+
+    The full slug does not fit across a tile, and it truncates from the right -- which is
+    where the varying axes live, so every caption in a one-axis sweep came out identical.
+    A sweep of one axis now labels its tiles `neg=trim` and `neg=keep`.
+    """
+    if not cells:
+        return []
+    varying = [k for k in cells[0] if len({str(c.get(k)) for c in cells}) > 1]
+    if not varying:
+        return [slug(c) for c in cells]
+    return [" ".join(f"{k}={c[k]:g}" if isinstance(c[k], float) else f"{k}={c[k]}"
+                     for k in varying) for c in cells]
 
 
 def contact_sheet(clips: list[tuple[str, Path]], dest: Path,
@@ -434,8 +457,10 @@ def main() -> None:
             f"motion_jerk={_num(record['motion_jerk'])}")
 
     write_index(out / "index.md", scene, results)
-    sheet = contact_sheet([(r["slug"], Path(r["clip"])) for r in results
-                           if Path(r["clip"]).exists()], out / "contact.mp4")
+    shown = [r for r in results if Path(r["clip"]).exists()]
+    captions = short_labels([r["cell"] for r in shown])
+    sheet = contact_sheet(list(zip(captions, (Path(r["clip"]) for r in shown))),
+                          out / "contact.mp4")
     (out / "summary.json").write_text(
         json.dumps({"story": story_path.name, "scene": args.scene, "cells": results}, indent=1),
         encoding="utf-8")
