@@ -37,6 +37,13 @@ the worst jerk in the film, 5.82 against a baseline 0.45, from a clip whose char
 deformed and whose middle frames carried a flash. High jerk with a *low* ``bright_sd`` is a
 morph suspect; high jerk beside a high ``bright_sd`` is a lighting artefact.
 
+**A cell is a distribution, not a point.** ``--seeds N`` renders every cell at N seeds and
+reports each metric as mean +- spread over them, still one row per cell. This is not
+fastidiousness: on one scene, three seeds at identical prompt, keyframe and settings gave
+``motion_jerk`` 0.94, 4.63 and 5.82, a six-fold spread wider than any difference this
+project has measured between two prompt variants. A gap smaller than the spread is not a
+finding, and at ``--seeds 1`` every gap is smaller than a spread you did not measure.
+
 None of them is a quality score. They separate "static", "smooth", "thrashing" and
 "flickering" so there is something to sort by before you watch the contact sheet; the
 picture decides.
@@ -145,6 +152,23 @@ def slug(cell: dict, seed: int | None = None) -> str:
     if seed is not None:
         raw += f"_seed{int(seed)}"
     return re.sub(r"[^A-Za-z0-9_.+-]", "-", raw)
+
+
+def seeds_for(base: int, n: int) -> list[int]:
+    """The seeds one cell is rendered at. Replicates, deliberately not a grid axis.
+
+    A seed is a nuisance parameter to average over, not a setting to choose between, so
+    it must not become an axis: ranked one row per seed, ``index.md`` would invite reading
+    a setting's luckiest roll as that setting's quality, which is the error [GAP-17] exists
+    to warn about. One row per cell, ``mean +- spread`` over these seeds.
+
+    The step is 1000 rather than 1 so the derived seeds are visibly deliberate in a file
+    name, and so ``n=1`` is exactly the scene's own seed -- which keeps every cell rendered
+    before this existed valid, instead of orphaning hours of GPU behind a new naming rule.
+    """
+    if n < 1:
+        raise SystemExit(f"--seeds must be at least 1, got {n}")
+    return [int(base) + 1000 * i for i in range(n)]
 
 
 def settings_for(cell: dict, base: RS.ClipSettings) -> RS.ClipSettings:
@@ -312,6 +336,50 @@ def _secs(v) -> str:
     return "-" if v is None else f"{v:.0f}s"
 
 
+METRICS = ("motion_mean", "motion_jerk", "bright_sd", "bright_range")
+
+
+def aggregate(cell: dict, runs: list[dict]) -> dict:
+    """Collapse one cell's per-seed runs into the single row the table shows.
+
+    Each metric keeps its own name for the mean across seeds, so ``reading()`` and
+    ``rank()`` go on working unchanged, and gains a ``_sd`` companion for the spread. A
+    cell rendered at one seed reports a spread of 0.0, which is honest -- it is the
+    spread of one sample -- and ``n`` is printed beside it so nobody reads that as
+    agreement.
+
+    The representative clip, the one the contact sheet shows, is the run whose jerk is
+    nearest the cell's own mean. Not the first, which is arbitrary, and emphatically not
+    the calmest, which would put the luckiest roll of every setting on the sheet and
+    reintroduce the bias the aggregation exists to remove.
+    """
+    row = {"cell": cell, "slug": slug(cell), "n": len(runs),
+           "seeds": [r.get("seed") for r in runs],
+           "wall_s": round(sum(r.get("wall_s") or 0.0 for r in runs), 1),
+           "runs": [{k: r.get(k) for k in ("seed", "clip", "wall_s", *METRICS)}
+                    for r in runs]}
+    for key in METRICS:
+        vals = [r[key] for r in runs if r.get(key) is not None]
+        row[key] = round(statistics.fmean(vals), 4) if vals else None
+        row[key + "_sd"] = (round(statistics.stdev(vals), 4) if len(vals) > 1
+                            else (0.0 if vals else None))
+    typical = [r for r in runs if r.get("motion_jerk") is not None]
+    if typical and row["motion_jerk"] is not None:
+        pick = min(typical, key=lambda r: abs(r["motion_jerk"] - row["motion_jerk"]))
+    else:
+        pick = runs[0] if runs else {}
+    row["clip"] = pick.get("clip", "")
+    row["seed"] = pick.get("seed")
+    return row
+
+
+def _pm(value, sd, n: int) -> str:
+    """A metric as the table prints it: the mean, and the spread once there is one."""
+    if value is None:
+        return "-"
+    return f"{value:.4f}" if n < 2 or not sd else f"{value:.4f} ±{sd:.4f}"
+
+
 # Thresholds for the one-word reading, not for any decision. They are deliberately
 # generous: the reading exists to stop someone calling an exposure pulse a morph, which is
 # what happened before these two numbers were measured together. The picture still decides.
@@ -350,17 +418,24 @@ def write_index(dest: Path, scene: RS.SceneSpec, results: list[dict]) -> None:
         "is a morph suspect only when its jerk is high and its `bright_sd` is low. The",
         "`reading` column applies that rule. Sorted by jerk.",
         "",
-        "| cell | shift | cfg | steps | sampler | s | pstyle | neg "
+        "Each row is one cell over `n` seeds, shown as mean ± spread. **A difference",
+        "smaller than the spread is not a difference.** The seed moves a clip further",
+        "than any prompt variant measured in this project so far, so two settings compared",
+        "at n=1 are a comparison of dice; raise `--seeds` before believing a small gap.",
+        "",
+        "| cell | shift | cfg | steps | sampler | s | pstyle | neg | n "
         "| motion_mean | motion_jerk | bright_sd | bright_range | reading | wall |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in ranked:
-        c = r["cell"]
+        c, n = r["cell"], r.get("n", 1)
         lines.append(
             f"| `{r['slug']}` | {c['shift']:g} | {c['cfg']:g} | {c['steps']} | {c['sampler']} "
-            f"| {c['seconds']:g} | {c['pstyle']} | {c['neg']} "
-            f"| {_num(r.get('motion_mean'))} | {_num(r.get('motion_jerk'))} "
-            f"| {_num(r.get('bright_sd'))} | {_num(r.get('bright_range'))} "
+            f"| {c['seconds']:g} | {c['pstyle']} | {c['neg']} | {n} "
+            f"| {_pm(r.get('motion_mean'), r.get('motion_mean_sd'), n)} "
+            f"| {_pm(r.get('motion_jerk'), r.get('motion_jerk_sd'), n)} "
+            f"| {_pm(r.get('bright_sd'), r.get('bright_sd_sd'), n)} "
+            f"| {_pm(r.get('bright_range'), r.get('bright_range_sd'), n)} "
             f"| {reading(r)} | {_secs(r.get('wall_s'))} |")
     best = ranked[0] if ranked else None
     if best and best.get("motion_jerk") is not None:
@@ -431,6 +506,10 @@ def main() -> None:
     ap.add_argument("--neg", help=f"negative prompt: {','.join(NEG_VARIANTS)}")
     ap.add_argument("--rife", help="also smooth each cell to 48 fps: off,on")
     ap.add_argument("--seed", type=int, default=None, help="clip seed (default: the scene's)")
+    ap.add_argument("--seeds", type=int, default=1,
+                    help="render every cell at this many seeds and report mean +- spread "
+                         "(default 1). Seeds are replicates, not a grid axis: the table "
+                         "stays one row per cell. Multiplies render count and wall time.")
     ap.add_argument("--keyframe", help="use this image instead of rendering one")
     ap.add_argument("--out", help="output folder (default outputs/_sweep/<story>-sNN)")
     ap.add_argument("--max-cells", type=int, default=DEFAULT_MAX_CELLS,
@@ -458,13 +537,20 @@ def main() -> None:
     grid = cells(args, spec.clip)
     seed = args.seed if args.seed is not None else scene.clip_seed
 
-    log(f"[sweep] {story_path.name} scene {args.scene}: {len(grid)} cell(s) -> {out}")
+    seeds = seeds_for(seed, args.seeds)
+    # One render per (cell, seed). The budget below counts these, not cells: with
+    # --seeds 3 a "16 cell" grid is 48 renders and most of a day, and a limit that
+    # counted cells would wave that through while looking like it was guarding.
+    plan = [(cell, sd) for cell in grid for sd in seeds]
+
+    log(f"[sweep] {story_path.name} scene {args.scene}: {len(grid)} cell(s) "
+        f"x {len(seeds)} seed(s) = {len(plan)} render(s) -> {out}")
     log(f"  motion: {scene.motion}")
-    log(f"  seed: {seed}")
-    for cell in grid:
-        done = (out / f"{slug(cell, seed)}.mp4").exists()
-        log(f"  {'reuse ' if done else 'render'}  {slug(cell, seed)}")
-    todo = [c for c in grid if not (out / f"{slug(c, seed)}.mp4").exists()]
+    log(f"  seeds: {', '.join(str(s) for s in seeds)}")
+    for cell, sd in plan:
+        done = (out / f"{slug(cell, sd)}.mp4").exists()
+        log(f"  {'reuse ' if done else 'render'}  {slug(cell, sd)}")
+    todo = [p for p in plan if not (out / f"{slug(p[0], p[1])}.mp4").exists()]
     timed = [json.loads(p.read_text()).get("wall_s") for p in sorted(out.glob("*.json"))
              if p.name != "summary.json"]
     timed = [t for t in timed if t]
@@ -478,9 +564,11 @@ def main() -> None:
     if args.dry_run:
         log("  dry run: nothing rendered")
         return
-    if len(grid) > args.max_cells:
-        raise SystemExit(f"{len(grid)} cells is more than --max-cells {args.max_cells}. "
-                         f"Narrow the grid, or raise the limit deliberately.")
+    if len(plan) > args.max_cells:
+        extra = (f" ({len(grid)} cells x {len(seeds)} seeds)" if len(seeds) > 1 else "")
+        raise SystemExit(f"{len(plan)} renders{extra} is more than --max-cells "
+                         f"{args.max_cells}. Narrow the grid, lower --seeds, or raise the "
+                         f"limit deliberately.")
 
     keyframe = shared_keyframe(spec, scene, out, args.keyframe, story_path.stem)
     if keyframe:
@@ -489,9 +577,10 @@ def main() -> None:
     from app.backend.pipeline.wan_client import WanVideoClient, frames_for_seconds
     width, height = RS.video_size(spec.aspect_ratio)
     wan = None
-    results: list[dict] = []
 
-    for i, cell in enumerate(grid, 1):
+    runs: dict[str, list[dict]] = {}
+
+    for i, (cell, seed) in enumerate(plan, 1):
         name = slug(cell, seed)
         dest, meta = out / f"{name}.mp4", out / f"{name}.json"
         if dest.exists() and meta.exists():
@@ -502,11 +591,11 @@ def main() -> None:
             if any(record.get(k) is None for k in ("motion_mean", "bright_sd")):
                 record.update(motion_stats(dest))
                 meta.write_text(json.dumps(record, indent=1), encoding="utf-8")
-                log(f"  [{i}/{len(grid)}] {name}: reused, re-measured "
+                log(f"  [{i}/{len(plan)}] {name}: reused, re-measured "
                     f"(bright_sd={_num(record['bright_sd'])} -> {reading(record)})")
             else:
-                log(f"  [{i}/{len(grid)}] {name}: reused")
-            results.append(record)
+                log(f"  [{i}/{len(plan)}] {name}: reused")
+            runs.setdefault(slug(cell), []).append(record)
             continue
         if wan is None:
             ST.connect(spec)
@@ -514,7 +603,7 @@ def main() -> None:
         settings = settings_for(cell, spec.clip)
         prompt = prompt_for(cell, scene, spec)
         frames = frames_for_seconds(cell["seconds"])
-        log(f"  [{i}/{len(grid)}] {name}: {frames} frames")
+        log(f"  [{i}/{len(plan)}] {name}: {frames} frames")
         t0 = time.time()
         path = wan.generate(prompt=prompt, output_dir=str(out / "_raw"), width=width,
                             height=height, num_frames=frames, steps=None, seed=seed,
@@ -531,11 +620,13 @@ def main() -> None:
                   "frames": frames, "wall_s": round(wall, 1), "clip": str(dest),
                   **motion_stats(dest)}
         meta.write_text(json.dumps(record, indent=1), encoding="utf-8")
-        results.append(record)
+        runs.setdefault(slug(cell), []).append(record)
         log(f"      {wall:.0f}s  motion_mean={_num(record['motion_mean'])} "
             f"motion_jerk={_num(record['motion_jerk'])} "
             f"bright_sd={_num(record['bright_sd'])} -> {reading(record)}")
 
+    # One row per cell, over however many seeds it was rendered at.
+    results = [aggregate(c, runs[slug(c)]) for c in grid if runs.get(slug(c))]
     write_index(out / "index.md", scene, results)
     shown = [r for r in results if Path(r["clip"]).exists()]
     captions = short_labels([r["cell"] for r in shown])
