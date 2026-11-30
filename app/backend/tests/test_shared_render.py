@@ -703,6 +703,17 @@ def test_sweep_slug_is_stable_and_safe_as_a_filename():
     # The slug is a cache key *and* a file name, so a sampler with a slash cannot escape.
     nasty = sweep.slug({**cell, "sampler": "a/b\c:d"})
     assert "/" not in nasty and "\\" not in nasty and ":" not in nasty, nasty
+
+    # The seed is an input to the render, so it has to be in the key. It was not: --seed
+    # reached wan.generate() and the record, but not the slug, so a second seed into the
+    # same folder reported every cell "reused" and returned the first seed's numbers.
+    # That turns a three-seed sampling check into one sample printed three times.
+    a, b = sweep.slug(cell, 11), sweep.slug(cell, 24)
+    assert a != b, f"two seeds share one cache key: {a}"
+    assert a.endswith("_seed11") and b.endswith("_seed24"), (a, b)
+    assert a.startswith(first), "the seed suffix changed the rest of the name"
+    assert sweep.slug(cell, 11) == a, "the seeded slug is not deterministic"
+    assert sweep.slug(cell) == first, "omitting the seed changed the unseeded name"
     args = argparse.Namespace(shift=None, cfg=None, steps=None, sampler=None, seconds=None,
                               pstyle="sometimes", neg=None, rife=None, default_seconds=3.5)
     try:
