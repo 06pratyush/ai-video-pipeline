@@ -130,10 +130,20 @@ def cells(args, base: RS.ClipSettings) -> list[dict]:
     return [dict(zip(keys, combo)) for combo in itertools.product(*grid.values())]
 
 
-def slug(cell: dict) -> str:
-    """A cell's name, and its cache key. Deterministic, and a legal file name."""
+def slug(cell: dict, seed: int | None = None) -> str:
+    """A cell's name, and its cache key. Deterministic, and a legal file name.
+
+    The seed belongs in the key. It is not a grid axis -- one sweep renders one seed --
+    but it is an input to the render, and a key that omits an input is not a cache: a
+    second ``--seed`` into the same folder would report every cell "reused" and hand back
+    the first seed's numbers under the second seed's name, which is how a sampling check
+    turns into three copies of one sample. ``None`` means "do not say", which is what the
+    unit tests and the grid preview use when no seed is in hand yet.
+    """
     raw = (f"sh{cell['shift']:g}_cfg{cell['cfg']:g}_st{cell['steps']}_{cell['sampler']}"
            f"_s{cell['seconds']:g}_p{cell['pstyle']}_n{cell['neg']}_r{cell['rife']}")
+    if seed is not None:
+        raw += f"_seed{int(seed)}"
     return re.sub(r"[^A-Za-z0-9_.+-]", "-", raw)
 
 
@@ -450,10 +460,11 @@ def main() -> None:
 
     log(f"[sweep] {story_path.name} scene {args.scene}: {len(grid)} cell(s) -> {out}")
     log(f"  motion: {scene.motion}")
+    log(f"  seed: {seed}")
     for cell in grid:
-        done = (out / f"{slug(cell)}.mp4").exists()
-        log(f"  {'reuse ' if done else 'render'}  {slug(cell)}")
-    todo = [c for c in grid if not (out / f"{slug(c)}.mp4").exists()]
+        done = (out / f"{slug(cell, seed)}.mp4").exists()
+        log(f"  {'reuse ' if done else 'render'}  {slug(cell, seed)}")
+    todo = [c for c in grid if not (out / f"{slug(c, seed)}.mp4").exists()]
     timed = [json.loads(p.read_text()).get("wall_s") for p in sorted(out.glob("*.json"))
              if p.name != "summary.json"]
     timed = [t for t in timed if t]
@@ -481,7 +492,7 @@ def main() -> None:
     results: list[dict] = []
 
     for i, cell in enumerate(grid, 1):
-        name = slug(cell)
+        name = slug(cell, seed)
         dest, meta = out / f"{name}.mp4", out / f"{name}.json"
         if dest.exists() and meta.exists():
             record = json.loads(meta.read_text())
