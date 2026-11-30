@@ -28,7 +28,9 @@ MAX_CLIP_S = 5.0  # Wan2.2 TI2V-5B is trained for clips up to about this long
 # A character key becomes a filename (refs/<key>.png), so it may not become a path.
 KEY_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 
-ENGINES = ("none", "schnell", "kontext", "qwen")
+# Keyframe engines a story may ask for. "qwen" is deliberately absent: see the note in
+# app/backend/pipeline/image_client.py. An engine listed here must be renderable.
+ENGINES = ("none", "schnell", "kontext")
 TRANSITIONS = ("cut", "dissolve")
 
 # The camera moves a scene may name, and the words each one puts in the prompt.

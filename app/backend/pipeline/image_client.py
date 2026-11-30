@@ -6,8 +6,19 @@ Engines, chosen per render with ``consistency``:
   Consistency comes from repeating the same character description and seed.
 * ``kontext`` - FLUX.1 Kontext dev edits a character reference image into each scene, so
   the face, beard and clothes carry over best. Its licence is NON-COMMERCIAL.
-* ``qwen`` - reserved: Qwen-Image-Edit takes three references natively and is Apache-2.0,
-  but needs far more memory than an 8 GB card has. Added with its workflow in a later PR.
+Qwen-Image-Edit is NOT an engine here, although it is the obvious next one: it takes
+three reference images natively, through ``TextEncodeQwenImageEditPlus`` (which this
+ComfyUI already has), so it would need no stitching and would keep characters apart
+without the positional prompt Kontext needs. It is not here because it cannot be
+rendered on this machine and therefore cannot be checked. Q4_K_M is about 12.4 GB of
+weights plus a Qwen2.5-VL-7B text encoder, against 8 GB of VRAM and 16 GB of RAM; the
+remote backend added in v2.1 makes a big enough card reachable, but no such host has been
+available to render through. Twice in this series a workflow that passed ComfyUI's
+``/object_info`` check turned out not to work with the installed model -- once loudly and
+once silently -- so an unrendered engine is not something to ship. What it needs: an
+18 GB catalogue entry outside ``setup_models.DEFAULT``, a workflow with ``ref1..ref3``
+``LoadImage`` nodes feeding ``TextEncodeQwenImageEditPlus`` with the unused ones pruned as
+``smooth_client`` prunes its upscaler, ``MAX_REFS`` of 3, and one render to prove it.
 
 The usual flow: draw each character once with schnell (the "character sheet"), then draw
 one keyframe per scene with Kontext, then let Wan2.2 animate from it. A scene with several
