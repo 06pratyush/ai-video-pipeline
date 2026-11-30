@@ -820,6 +820,58 @@ def test_motion_stats_separates_a_static_clip_from_a_moving_one():
                            {"motion_jerk": None}])[0]["motion_jerk"] == 0.5
 
 
+def test_sweep_seeds_are_replicates_and_a_cell_is_a_distribution():
+    """A seed is averaged over, never chosen between, and the table must say so.
+
+    The seed moved a clip six-fold on one scene at identical settings -- further than any
+    prompt variant measured here -- so a cell rendered at one seed is a point estimate
+    with no error bar, and two such points are a comparison of dice. The aggregation keeps
+    one row per cell on purpose: as a grid axis, seeds would be ranked individually and
+    invite reading a setting's luckiest roll as that setting's quality.
+    """
+    sweep = _sweep()
+
+    assert sweep.seeds_for(1013, 1) == [1013], "one seed must be the scene's own"
+    assert sweep.seeds_for(1013, 3) == [1013, 2013, 3013], sweep.seeds_for(1013, 3)
+    assert len(set(sweep.seeds_for(7, 5))) == 5, "derived seeds collide"
+    try:
+        sweep.seeds_for(11, 0)
+        raise AssertionError("--seeds 0 was accepted")
+    except SystemExit:
+        pass
+
+    cell = {"shift": 8.0, "cfg": 5.0, "steps": 20, "sampler": "uni_pc", "seconds": 5.0,
+            "pstyle": "off", "neg": "keep", "rife": "off"}
+    # The real scene-13 numbers, which is where the single-seed reading went wrong.
+    runs = [{"seed": 1013, "clip": "a.mp4", "wall_s": 371.0, "motion_mean": 3.0918,
+             "motion_jerk": 5.8174, "bright_sd": 12.6965, "bright_range": 44.267},
+            {"seed": 2013, "clip": "b.mp4", "wall_s": 472.0, "motion_mean": 1.8762,
+             "motion_jerk": 0.9372, "bright_sd": 2.3707, "bright_range": 8.332},
+            {"seed": 3013, "clip": "c.mp4", "wall_s": 410.0, "motion_mean": 3.8866,
+             "motion_jerk": 4.6341, "bright_sd": 9.0264, "bright_range": 28.226}]
+    row = sweep.aggregate(cell, runs)
+
+    assert row["n"] == 3 and row["seeds"] == [1013, 2013, 3013], row
+    assert abs(row["motion_jerk"] - 3.7962) < 1e-3, row["motion_jerk"]
+    assert abs(row["motion_jerk_sd"] - 2.5457) < 1e-3, row["motion_jerk_sd"]
+    # The spread is most of the gap this cell was once compared across. That is the
+    # whole point of printing it, so it must be carried, not dropped.
+    assert row["motion_jerk_sd"] > 2.0, row
+    assert row["wall_s"] == 1253.0, row["wall_s"]
+    assert row["slug"] == sweep.slug(cell), "an aggregated row is named for the cell"
+
+    # The sheet shows the typical run, not the calmest -- otherwise every setting is
+    # represented by its luckiest seed and the bias comes straight back.
+    assert row["clip"] == "c.mp4", f"expected the run nearest the mean, got {row['clip']}"
+    assert row["seed"] == 3013, row["seed"]
+
+    one = sweep.aggregate(cell, [runs[0]])
+    assert one["n"] == 1 and one["motion_jerk_sd"] == 0.0, one
+    assert sweep._pm(3.7962, 2.5457, 3) == "3.7962 ±2.5457"
+    assert sweep._pm(3.7962, 0.0, 1) == "3.7962", "n=1 must not print a fake spread"
+    assert sweep._pm(None, None, 3) == "-"
+
+
 def test_motion_stats_tells_an_exposure_pulse_from_a_morph():
     """A brightness flash raises motion_jerk as hard as a morph; bright_sd is the tell.
 
