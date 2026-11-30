@@ -171,6 +171,21 @@ def keyframe_prompt(sc: SceneSpec, spec: RenderSpec, engine: str,
             f"Scene: {scene_text}. Cinematic frame, {spec.style}")
 
 
+def transition_xfades(spec: RenderSpec, xfade: float = XFADE_S) -> tuple[float, ...]:
+    """Dissolve length per boundary, ``0.0`` where the story asks for a cut.
+
+    A scene's ``transition`` says how the NEXT scene arrives, so the last scene's value is
+    never used: there is no boundary after it.
+    """
+    return tuple(0.0 if sc.transition == "cut" else float(xfade)
+                 for sc in spec.scenes[:-1])
+
+
+def clip_tail(sc: SceneSpec, xfade: float = XFADE_S) -> float:
+    """The overlap a scene's clip must supply for the next one to dissolve in. Cuts: none."""
+    return 0.0 if sc.transition == "cut" else float(xfade)
+
+
 def clip_prompt(sc: SceneSpec, spec: RenderSpec, *, has_start_image: bool) -> str:
     """What Wan is told.
 
