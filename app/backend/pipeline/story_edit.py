@@ -60,6 +60,45 @@ def xfade_offsets(durations: list[float], pad: float) -> list[float]:
 # --------------------------------------------------------------------------- words
 
 
+# Closing punctuation that can sit after a full stop, so `he said "stop."` still reads as
+# a sentence end.
+TRAILING = '")' + "'" + "]"
+
+
+def split_narration(text: str, n: int) -> list[str]:
+    """Cut one block of narration into ``n`` lines, one per scene, on sentence boundaries.
+
+    The command line has always had a line per scene, written by hand. The app generates
+    one script and narrated it in a single pass, which is why its scenes could not be
+    timed to the voice: there was nothing to time them against. Splitting the text is what
+    lets the app use the same slot timeline.
+
+    Word counts are divided as evenly as the sentences allow -- each boundary starts at its
+    even position and then moves to the nearest sentence end within 40% of a line, so lines
+    come out comparable in length without cutting mid-sentence. Returns at most ``n`` lines
+    and never an empty one; a script with fewer words than scenes yields fewer lines, and
+    the caller renders that many scenes.
+    """
+    words = text.split()
+    if n <= 1 or len(words) <= 1:
+        return [" ".join(words)] if words else []
+    n = min(n, len(words))
+    enders = {i for i, w in enumerate(words)
+              if w.rstrip(TRAILING).endswith((".", "!", "?"))}
+    size = len(words) / n
+    window = max(1, int(size * 0.4))
+    bounds = [0]
+    for k in range(1, n):
+        ideal = round(k * size)
+        near = [i + 1 for i in enders if abs(i + 1 - ideal) <= window]
+        best = min(near, key=lambda b: abs(b - ideal)) if near else ideal
+        # Never cross a previous boundary, and always leave a word for each line left.
+        best = max(bounds[-1] + 1, min(best, len(words) - (n - k)))
+        bounds.append(best)
+    bounds.append(len(words))
+    return [" ".join(words[a:b]) for a, b in zip(bounds, bounds[1:])]
+
+
 def _norm(w: str) -> str:
     return re.sub(r"[^a-z0-9']", "", w.lower())
 
