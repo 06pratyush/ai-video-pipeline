@@ -505,6 +505,56 @@ def test_sweep_contact_sheet_tiles_without_overlap():
     assert spots[0] == "0_0" and spots[2] == f"{2 * w}_0" and spots[3] == f"0_{h}"
 
 
+def test_sweep_tile_captions_name_only_what_differs():
+    """A tile caption truncates at the tile's width, so it must start with the difference."""
+    sweep = _sweep()
+    base = {"shift": 8.0, "cfg": 5.0, "steps": 20, "sampler": "uni_pc", "seconds": 5.0,
+            "pstyle": "off", "neg": "keep", "rife": "off"}
+    cells = [base, {**base, "neg": "trim"}]
+    assert sweep.short_labels(cells) == ["neg=keep", "neg=trim"]
+    two = [base, {**base, "neg": "trim", "cfg": 3.5}]
+    assert sweep.short_labels(two) == ["cfg=5 neg=keep", "cfg=3.5 neg=trim"]
+    # A single cell has nothing to contrast with, so it keeps its full slug.
+    assert sweep.short_labels([base]) == [sweep.slug(base)]
+    assert sweep.short_labels([]) == []
+
+
+def test_sweep_contact_sheet_actually_renders_with_its_caption():
+    """The captioned filter graph has to survive FFmpeg's own parser, not just look right.
+
+    The first real sweep built its graph with a double-escaped Windows font path. FFmpeg
+    read the doubled backslash as an escaped backslash and the drive colon then ended the
+    option ("No option name near '/Windows/Fonts/arial.ttf:text=...'"), so the whole
+    contact sheet was lost. Checking tile geometry alone never touched that.
+    """
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the contact sheet was not rendered)")
+        return
+    sweep = _sweep()
+    assert sweep.escape_drawtext("C:/Windows/Fonts/arial.ttf") == r"C\:/Windows/Fonts/arial.ttf"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        clips = []
+        for i, name in enumerate(("neg=keep", "neg=trim", "neg=off")):
+            src = tmp / f"{i}.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                            "-i", f"testsrc2=s=160x288:r=24:d=1", "-pix_fmt", "yuv420p",
+                            str(src)], check=True, capture_output=True)
+            clips.append((name, src))
+        dest = sweep.contact_sheet(clips, tmp / "contact.mp4", tile_h=160)
+        assert dest is not None and dest.exists(), "the contact sheet did not render"
+        # Three clips tile as a 2x2 grid with one black cell, so the sheet is 2 tiles wide.
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=width,height", "-of",
+                                "csv=p=0:s=x", str(dest)], capture_output=True, text=True)
+        w, h = (int(v) for v in probe.stdout.strip().split("x")[:2])
+        tw, th = sweep.tile_size(clips[0][1], 160)
+        assert (w, h) == (tw * 2, th * 2), f"sheet is {w}x{h}, wanted {tw * 2}x{th * 2}"
+        assert dest.with_suffix(".png").exists(), "no still was written beside the sheet"
+
+
 def test_motion_stats_separates_a_static_clip_from_a_moving_one():
     """The metric's whole job: tell 'nothing happened' apart from 'something moved'."""
     import shutil as _shutil
