@@ -473,9 +473,13 @@ def test_the_app_and_the_cli_now_cut_the_film_the_same_way():
                                   dest=rel_dest, music=rel_music)
         assert second.is_absolute(), f"render_edit returned a relative path: {second}"
         assert second.exists(), "a relative dest produced no film"
-        assert not (ws.root / rel_dest).exists(), (
-            "the film landed inside the workspace, so the relative path was resolved "
-            "against cwd=ws.root rather than the caller's cwd")
+        # Where the caller asked, not where cwd=ws.root would have put it. Stated as an
+        # equality rather than "not inside the workspace": rel_dest reaches the temp dir
+        # with `..` segments, so ws.root/rel_dest normalises back to the same file and
+        # that check is vacuous on Linux -- which is how CI caught it and this machine
+        # did not.
+        assert second == rel_dest.resolve(), (
+            f"the film landed at {second}, not at the caller's {rel_dest.resolve()}")
 
     # The film ends where the voice ends: that is the whole point of the slot timeline.
     want = sum(d + RS.PAD_S for d in durations)
