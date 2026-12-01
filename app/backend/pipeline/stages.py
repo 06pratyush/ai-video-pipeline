@@ -36,7 +36,14 @@ class Workspace:
     root: Path
 
     def __post_init__(self):
-        object.__setattr__(self, "root", Path(self.root))
+        # Absolute, always. The edit's final pass runs with ``cwd`` set to this directory
+        # so the burned-in subtitle filter can name ``captions.ass`` relatively (ASS paths
+        # inside a filtergraph are miserable to escape otherwise). That makes every other
+        # path in the same command relative to here too: given a relative root, the app's
+        # `app/projects/<id>/narration.wav` resolved against `app/projects/<id>/` and
+        # ffmpeg reported a missing file that was sitting right there. The CLI never saw
+        # it because it builds its workspace from ROOT; the app passes a relative path.
+        object.__setattr__(self, "root", Path(self.root).resolve())
 
     def sheet(self, key: str) -> Path:
         return self.root / "refs" / f"{key}.png"

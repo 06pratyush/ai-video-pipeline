@@ -455,6 +455,28 @@ def test_the_app_and_the_cli_now_cut_the_film_the_same_way():
                              post=["color_grade_cinematic", "film_grain_subtle"])
     assert final.exists(), "no film came out of the edit"
 
+    # Again with a relative `dest` and `music`, which is how the app passes them. The
+    # final pass runs under cwd=ws.root, so an unresolved relative path is looked for
+    # inside the workspace: the app's first real render died exactly here, on a
+    # background_music.flac that was sitting where it said it was.
+    try:
+        rel_dest = Path(os.path.relpath(ws.root / "relative.mp4", Path.cwd()))
+        rel_music = Path(os.path.relpath(ws.root / "music.flac", Path.cwd()))
+    except ValueError:        # a different drive; nothing to prove here
+        print("    (workspace is on another drive; relative-path edit not exercised)")
+    else:
+        assert not rel_dest.is_absolute() and not rel_music.is_absolute()
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "anullsrc=r=48000:cl=mono", "-t", "3",
+                        str(ws.root / "music.flac")], check=True, capture_output=True)
+        second = EDIT.render_edit(spec, ws, durations, heard=[[], [], []],
+                                  dest=rel_dest, music=rel_music)
+        assert second.is_absolute(), f"render_edit returned a relative path: {second}"
+        assert second.exists(), "a relative dest produced no film"
+        assert not (ws.root / rel_dest).exists(), (
+            "the film landed inside the workspace, so the relative path was resolved "
+            "against cwd=ws.root rather than the caller's cwd")
+
     # The film ends where the voice ends: that is the whole point of the slot timeline.
     want = sum(d + RS.PAD_S for d in durations)
     got = FT.ffprobe_duration(final)
@@ -818,6 +840,67 @@ def test_motion_stats_separates_a_static_clip_from_a_moving_one():
             f"a moving clip did not out-measure a still one: {busy} vs {flat}")
         assert sweep.rank([{"motion_jerk": 2.0}, {"motion_jerk": 0.5},
                            {"motion_jerk": None}])[0]["motion_jerk"] == 0.5
+
+
+def test_a_relative_workspace_root_still_finds_its_own_files():
+    """The app's first real render died here, on a file that was sitting right there.
+
+    `generation_queue` builds `Path("app/projects")/<id>` -- relative. The edit's final
+    pass runs with `cwd` set to the workspace so the subtitles filter can name
+    `captions.ass` without escaping an absolute path into a filtergraph. Every other path
+    in that command is then resolved against the workspace too, so a relative root became
+    `app/projects/<id>/app/projects/<id>/narration.wav` and ffmpeg reported it missing.
+
+    The CLI never saw it: `render_story` builds from ROOT, so its paths are absolute. Nor
+    could the existing end-to-end edit test, whose fixture is a `TemporaryDirectory` --
+    absolute by construction. The fixture differed from production in the one detail that
+    mattered, which is why this is pinned on the Workspace itself rather than on the edit.
+    """
+    ws = ST.Workspace(Path("app/projects/pinned-relative"))
+    assert ws.root.is_absolute(), f"a relative root survived: {ws.root}"
+    for path in (ws.root / "narration.wav", ws.audio(1), ws.clip(2), ws.keyframe(3),
+                 ws.smooth(4), ws.sheet("ann"), ws.stitch(("ann", "boat"))):
+        assert path.is_absolute(), f"{path} is relative; cwd changes will break it"
+    # The names and layout are unchanged by resolving -- only the leading part.
+    assert ws.clip(2).name == "02.mp4" and ws.clip(2).parent.name == "clips"
+    assert ws.root.name == "pinned-relative"
+    assert ST.Workspace(Path("app/projects/x")).root != ST.Workspace(Path("app/y")).root
+
+
+def test_gemma_returns_exactly_the_number_of_scenes_asked_for():
+    """num_scenes reaches the model as a sentence, so it is a request, not a constraint.
+
+    Nothing downstream clamped it and a scene row is written per prompt returned, so the
+    app asked for 3 scenes and rendered 6 -- double the time and double the film, with
+    the interface still showing the 3 that were requested. Gemma did this on the app's
+    first verification render; it is not a hypothetical.
+    """
+    from app.backend.pipeline import gemma_client as G
+    narration = "One sentence here. A second one follows. And a third to close."
+
+    too_many = [f"prompt {i}" for i in range(6)]
+    got = G.fit_to_scenes(too_many, narration, 3)
+    assert len(got) == 3 and got == too_many[:3], got
+
+    exact = [f"prompt {i}" for i in range(3)]
+    assert G.fit_to_scenes(exact, narration, 3) == exact
+
+    too_few = ["only one"]
+    topped = G.fit_to_scenes(too_few, narration, 3)
+    assert len(topped) == 3, topped
+    assert topped[0] == "only one", "a model's own prompts must be kept, not replaced"
+    assert all(isinstance(p, str) and p for p in topped), topped
+
+    assert G.fit_to_scenes([], narration, 2) == G.narration_prompts(narration, 2)[:2]
+
+    # And the helper is actually wired in, with no Ollama: a client whose `call` hands
+    # back six prompts must still produce three. Testing the helper alone would pass
+    # happily with the call site reverted to `return prompts`.
+    client = G.GemmaClient() if hasattr(G, "GemmaClient") else G.Gemma()
+    client.call = lambda prompt, system=None: json.dumps([f"scene {i}" for i in range(6)])
+    out = client.generate_video_prompts(narration, 3)
+    assert len(out) == 3, f"the model's six prompts were not clamped to three: {out}"
+    assert out == [f"scene {i}" for i in range(3)], out
 
 
 def test_a_scene_that_names_an_uncast_character_is_warned_about():
