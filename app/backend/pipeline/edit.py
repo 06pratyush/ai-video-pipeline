@@ -76,8 +76,19 @@ def render_edit(spec: RS.RenderSpec, ws: Workspace, durations: Sequence[float], 
                 heard: Sequence[Sequence[dict]] | None = None, hooks: Hooks = _HOOKS,
                 post: Sequence[str] = (), dest: Path | None = None,
                 music: Path | None = None, captions: bool = True) -> Path:
-    """Cut, caption, mix and encode the finished film. Returns the path to it."""
+    """Cut, caption, mix and encode the finished film. Returns the path to it.
+
+    Every path handed in is resolved first. The final pass runs with ``cwd`` set to the
+    workspace, so the subtitles filter can name ``captions.ass`` relatively and avoid
+    escaping an absolute path into a filtergraph -- but that makes every *other* path in
+    the command relative to the workspace too. A caller passing
+    ``app/projects/<id>/audio/background_music.flac`` would have it looked for inside
+    ``app/projects/<id>/``. That is not the caller's mistake to avoid: this function
+    chose the cwd, so it owns the consequence.
+    """
     out = ws.root
+    dest = Path(dest).resolve() if dest is not None else None
+    music = Path(music).resolve() if music is not None else None
     durs = [float(d) for d in durations]
     n = len(durs)
     if not n:
