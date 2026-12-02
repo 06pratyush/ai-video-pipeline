@@ -41,9 +41,10 @@ app/frontend/release/
 # VS Code settings
 .vscode/
 
-# Development-only documentation (kept locally for maintainers, not published)
+# Development-only documentation (kept locally for maintainers, not published).
+# CHANGELOG.md is deliberately NOT in this list: it is published, because a user
+# reading a release needs to know what changed and what was removed.
 AI_VIDEO_STUDIO_ROADMAP.md
-CHANGELOG.md
 docs/
 app/frontend/build/README.md
 memory/
