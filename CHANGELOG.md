@@ -6,28 +6,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
-## [Unreleased] — Phase 9 extensions
-
-### Added
-- **Auto-update banner** — checks GitHub Releases every 6 hours, shows a dismissible
-  banner with platform-specific download link when a newer version exists
-- **Skill export / import** — Export button in the ScriptEditor downloads the active
-  skill as `{id}.skill.json`; Import accepts any uploaded Skill JSON, validates required
-  fields, auto-assigns a fresh id on collision. Foundation for a community marketplace
-- **Voice cloning** — XTTS v2 pipeline module (`xtts_client.py`) with reference-clip
-  speech synthesis; `/voices/` route for upload/list/delete; degrades cleanly when
-  TTS package isn't installed
-- **Long-form mode** — script chunker splits long narration at sentence boundaries
-  into 60–90 second sub-projects; `/longform/preview` shows the split plan; `/longform/create`
-  queues all chunks as a batch. New modal in the sidebar with live preview
-- **/updates/check** and **/version** endpoints with platform-specific asset detection
-
-### Changed
-- Backend `VERSION` constant moved to `app/backend/version.py` to break circular imports
-- ProjectLibrary footer reorganized as a 2×2 grid (Templates, Batch, Long-form, Models)
-
----
-
 ## [2.1.0] — 2026-12-02
 
 Quality, correctness and capability. The headline is not a feature: three of the things
@@ -88,6 +66,77 @@ installed model, so they were removed rather than shipped behind a flag.
 
 See `CONTEXT.md` section 4 for the full gap register and section 5 for the per-change
 record with the commands and numbers behind each claim.
+
+---
+
+## [2.0.1] — 2026-11-26
+
+### Fixed
+- A `v*` tag now actually produces a GitHub release with installers attached. The release
+  workflow had never worked, so neither v1.0.0 nor v2.0.0 shipped a downloadable build.
+
+---
+
+## [2.0.0] — 2026-11-26
+
+v1 shipped a pipeline that could not produce a single clip. This release makes it render,
+on an 8 GB laptop GPU, end to end.
+
+### Added
+- **It renders.** A complete run from script to finished film: Gemma writes the scene
+  prompts, Kokoro speaks them, FLUX draws a keyframe per scene, Wan2.2 animates it,
+  and FFmpeg cuts the result to the voice.
+- **Character consistency.** Each character is drawn once as a reference sheet and every
+  scene's keyframe is edited from it, then animated image-to-video. v1 generated each clip
+  from text alone, so a face, a beard or a boat changed from shot to shot.
+- **Every model stage on the GPU.** v1's backend environment had a CPU-only build of
+  PyTorch, so speech and transcription ran on the processor even on an NVIDIA laptop.
+- **Smooth motion** — frame interpolation to 48 fps and a 2x upscale, both on the GPU.
+  v1's equivalents were FFmpeg filters standing in for the real models.
+- **Background music you can actually use**, generated on the GPU with ACE-Step 3.5B,
+  which is Apache-2.0. The previous path needed a package that is difficult to install on
+  Windows and produced music under a non-commercial licence, so it could not go into a
+  monetised video.
+- **A synced edit:** scenes cut to the narration line rather than held and frozen,
+  dissolves on the line, captions that highlight the word as it is spoken, and music
+  ducked under the voice.
+- **`doctor.py` and a model setup script**, so every model is installable, licensed and
+  budgeted before a render starts rather than failing in the middle of one.
+- **A test suite that runs anywhere** — no GPU, no ComfyUI, no model weights — pinning v2's
+  behaviour and its safety properties.
+- **Auto-update banner** — checks GitHub Releases every 6 hours and shows a dismissible
+  banner with a platform-specific download link when a newer version exists.
+- **Skill export / import** — download the active Skill as `{id}.skill.json`; import any
+  Skill JSON, validated, with a fresh id assigned on collision.
+- **Voice cloning** — XTTS v2 with reference-clip synthesis and a `/voices/` route, which
+  degrades cleanly when the TTS package is not installed.
+- **Long-form mode** — splits long narration at sentence boundaries into 60–90 second
+  sub-projects and queues them as a batch, with a preview of the split plan.
+- **`/updates/check` and `/version`** endpoints with platform-specific asset detection.
+
+### Changed
+- The desktop app's render queue runs the same v2 stages as the command line, so both
+  surfaces produce the same film.
+- The backend `VERSION` constant moved to `app/backend/version.py` to break a circular
+  import that could stop the daemon starting.
+- The project library footer is a 2×2 grid: Templates, Batch, Long-form, Models.
+
+### Fixed
+- Cancelling a generation takes effect and interrupted jobs are recovered on restart,
+  instead of being stranded in `running` forever.
+- Restoring an old version snapshots the current state first, so a restore can be undone.
+- Version numbering no longer reuses a number after a deletion, which could overwrite an
+  archived render.
+- Deleting a project removes its version rows instead of leaving them dangling.
+- WebSocket clients are deregistered on any transport error.
+- `python-multipart` is declared, without which voice upload failed.
+- A circular import that prevented the daemon from starting at all.
+- The frontend treats `cancelled` as a terminal state rather than showing "running"
+  forever with the socket still open.
+
+### Known limitations at this release
+- NVIDIA only; the video model requires CUDA.
+- Rendering a 13-scene film takes a few hours on an 8 GB laptop GPU.
 
 ---
 
