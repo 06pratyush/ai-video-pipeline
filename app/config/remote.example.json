@@ -1,0 +1,26 @@
+{
+  "_comment": [
+    "Copy this file to app/config/remote.json to render on a ComfyUI you brought yourself.",
+    "remote.json is gitignored and is NOT created by the installer: with no such file, AI",
+    "Video Studio talks to 127.0.0.1 only, which is the default and the supported path.",
+    "",
+    "The blessed way to reach another machine is an SSH local forward:",
+    "    ssh -N -L 8188:127.0.0.1:8188 you@gpu-box",
+    "then leave the url below as http://127.0.0.1:8188. SSH encrypts the traffic, no token",
+    "is written to disk, and nothing on your network can reach the forwarded port.",
+    "",
+    "Plain http:// to any other host is refused. https:// to another host is allowed, but",
+    "only with a non-empty auth_header, because a ComfyUI open to the internet will run",
+    "whatever anyone who finds it submits."
+  ],
+
+  "enabled": false,
+  "url": "http://127.0.0.1:8188",
+  "label": "RTX 4090 over SSH",
+  "i_understand_prompts_and_images_leave_this_computer": false,
+
+  "auth_header": {
+    "name": "Authorization",
+    "value": ""
+  }
+}

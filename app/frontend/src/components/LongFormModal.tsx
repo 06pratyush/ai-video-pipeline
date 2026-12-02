@@ -21,6 +21,7 @@ export default function LongFormModal({ onClose }: { onClose: () => void }) {
   const [preview, setPreview]         = useState<LongFormPreview | null>(null)
   const [opts, setOpts]               = useState<RenderOpts>({
     subtitles: false, music: false, interpolation: false, upscaling: false,
+    consistency: null, compute: 'local',
   })
   const [submitting, setSubmitting]   = useState(false)
   const [error, setError]             = useState('')

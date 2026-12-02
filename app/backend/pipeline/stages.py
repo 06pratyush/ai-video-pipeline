@@ -21,6 +21,11 @@ from app.backend.pipeline import ffmpeg_tools, image_client, render_spec
 from app.backend.pipeline.render_spec import PAD_S, RenderSpec, SceneSpec, XFADE_S
 
 
+# A stitched reference holds at most this many characters. Kontext conditions on one
+# image, and four sheets side by side leaves each one too small to carry a face.
+STITCH_MAX = 3
+
+
 class Cancelled(Exception):
     """Raised inside a stage when the caller's ``cancelled`` hook says to stop."""
 
@@ -31,7 +36,14 @@ class Workspace:
     root: Path
 
     def __post_init__(self):
-        object.__setattr__(self, "root", Path(self.root))
+        # Absolute, always. The edit's final pass runs with ``cwd`` set to this directory
+        # so the burned-in subtitle filter can name ``captions.ass`` relatively (ASS paths
+        # inside a filtergraph are miserable to escape otherwise). That makes every other
+        # path in the same command relative to here too: given a relative root, the app's
+        # `app/projects/<id>/narration.wav` resolved against `app/projects/<id>/` and
+        # ffmpeg reported a missing file that was sitting right there. The CLI never saw
+        # it because it builds its workspace from ROOT; the app passes a relative path.
+        object.__setattr__(self, "root", Path(self.root).resolve())
 
     def sheet(self, key: str) -> Path:
         return self.root / "refs" / f"{key}.png"
@@ -69,6 +81,15 @@ class Hooks:
     progress: Callable[[str, float, str], None] = lambda stage, fraction, message: None
     cancelled: Callable[[], bool] = lambda: False
     on_artifact: Callable[[str, int, Path], None] = lambda kind, index, path: None
+    # Warnings get their own channel because the two surfaces owe them different things.
+    # On the command line a warning is a log line and that is enough, the operator is
+    # watching the terminal. In the app, `log` goes to the daemon's stdout where nobody
+    # looks, so a warning sent down `log` is a warning that does not exist. Left as None
+    # it falls back to `log`, so a surface that has nothing special to do keeps working.
+    warn: Callable[[str], None] | None = None
+
+    def warning(self, message: str) -> None:
+        (self.warn or self.log)(message)
 
     def check(self) -> None:
         if self.cancelled():
@@ -86,6 +107,19 @@ def wanted(index: int, dest: Path, only: Collection[int] | None) -> bool:
     return (index in only) if only else not dest.exists()
 
 
+def session(spec: RenderSpec):
+    """The HTTP session the stages' clients should use: authenticated, or ``None`` locally.
+
+    Any auth token lives in the session, which is built in ``services.compute_backend``
+    from a file this module never reads. It is deliberately not a field on ``BackendSpec``:
+    a spec gets printed and logged, and a token on it would eventually be printed too.
+    """
+    if spec.backend.kind == "local":
+        return None
+    from app.backend.services import compute_backend
+    return compute_backend.session_for(spec.backend)
+
+
 def connect(spec: RenderSpec):
     """Make sure a ComfyUI is reachable and hand back a client with the GPU to itself."""
     from app.backend.pipeline.comfy_client import ComfyClient
@@ -93,7 +127,13 @@ def connect(spec: RenderSpec):
         from app.backend.services import comfyui_manager
         if not comfyui_manager.start():
             raise RuntimeError("ComfyUI did not start (see app/runtime/comfyui/comfyui.log)")
-    client = ComfyClient(spec.backend.comfyui_url)
+    client = ComfyClient(spec.backend.comfyui_url, session(spec))
+    if spec.backend.kind != "local" and not client.is_up():
+        # Never quietly fall back to this machine: after someone has chosen a rented GPU, a
+        # ten-times slowdown with no message is worse than stopping here.
+        raise RuntimeError(f"{spec.backend.label} is not answering at "
+                           f"{spec.backend.comfyui_url}; the render was not moved to this "
+                           f"computer")
     client.free()  # each stage starts with the whole GPU
     return client
 
@@ -146,7 +186,8 @@ def ensure_sheets(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
         hooks.check()
         if client is None:
             connect(spec)
-            client = image_client.ImageClient("schnell", spec.backend.comfyui_url)
+            client = image_client.ImageClient("schnell", spec.backend.comfyui_url,
+                                              session(spec))
         hooks.progress("refs", 0.0, f"Drawing the character sheet for {key}...")
         client.generate(render_spec.sheet_prompt(char, spec.style), dest, 768, 1344,
                         seed=char.seed)
@@ -156,18 +197,30 @@ def ensure_sheets(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
 
 
 def _sheet_for_scene(spec: RenderSpec, ws: Workspace, keys: Sequence[str],
-                     sheets: Mapping[str, Path], hooks: Hooks) -> Path | None:
-    """One reference image for a scene: a character's sheet, or several stitched together."""
-    paths = [sheets[k] for k in keys if k in sheets and sheets[k].exists()]
-    if not paths:
-        return None
-    if len(paths) == 1:
-        return paths[0]
-    dest = ws.stitch(list(keys)[:3])
+                     sheets: Mapping[str, Path], hooks: Hooks
+                     ) -> tuple[Path | None, tuple[str, ...]]:
+    """One reference image for a scene, and exactly which characters are in it.
+
+    The second half of that return is the point. The prompt names each character by its
+    position in the picture ("Left: ... Right: ..."), so the caller must be told what the
+    picture actually contains, not what the scene asked for. Those two can differ: a
+    character whose sheet was never drawn is skipped, and more than
+    :data:`STITCH_MAX` of them will not fit side by side at a size Kontext can condition on.
+    """
+    have = [k for k in keys if k in sheets and Path(sheets[k]).exists()]
+    if not have:
+        return None, ()
+    if len(have) > STITCH_MAX:
+        hooks.log(f"  NOTE: a reference sheet holds at most {STITCH_MAX} characters; "
+                  f"{', '.join(have[STITCH_MAX:])} left out of this scene's reference")
+        have = have[:STITCH_MAX]
+    if len(have) == 1:
+        return Path(sheets[have[0]]), tuple(have)
+    dest = ws.stitch(have)
     if not dest.exists():
-        hooks.log(f"  sheet {'+'.join(keys)}: stitching {len(paths)} characters")
-        ffmpeg_tools.stitch_horizontal(paths[:3], dest)
-    return dest
+        hooks.log(f"  sheet {'+'.join(have)}: stitching {len(have)} characters")
+        ffmpeg_tools.stitch_horizontal([sheets[k] for k in have], dest)
+    return dest, tuple(have)
 
 
 def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
@@ -181,47 +234,62 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
     sheets = dict(sheets or {})
     if engine in image_client.NON_COMMERCIAL:
         hooks.log(f"  NOTE: the {engine} keyframe model is licensed for non-commercial use only.")
+    # Said here because this is the stage where a cast decides what the model is shown. A
+    # scene that names a character it has not cast still renders; it just renders an
+    # invented one, which is the kind of wrong that looks fine until someone compares two
+    # scenes. Warn, never refuse: the story is inconsistent, not unrenderable.
+    for warning in render_spec.cast_warnings(spec):
+        hooks.warning(f"  WARNING: {warning}")
     width, height = image_client.keyframe_size(*render_spec.video_size(spec.aspect_ratio))
     clients: dict[str, image_client.ImageClient] = {}
     started = False
     out: dict[int, Path] = {}
 
-    for sc in spec.scenes:
-        dest, meta = ws.keyframe(sc.index), ws.keyframe_meta(sc.index)
-        keys = reference_keys(spec, sc, engine)
-        reference = _sheet_for_scene(spec, ws, keys, sheets, hooks) if keys else None
-        use = engine if reference else "schnell"
-        prompt = render_spec.keyframe_prompt(sc, spec, use, keys if reference else ())
-        fingerprint = _fingerprint(use, prompt, sc.keyframe_seed, (width, height),
+    def draw(index: int, dest: Path, meta: Path, prompt: str, seed: int, use: str,
+             reference: Path | None, what: str) -> tuple[Path | None, bool]:
+        """Render one still unless it is already current. Returns (path, was_rendered)."""
+        nonlocal started
+        fingerprint = _fingerprint(use, prompt, seed, (width, height),
                                    [reference] if reference else [])
-
         # With `only`, exactly those scenes are redone and every other one is left alone,
-        # even if it is missing. Without it, a scene is redrawn when its file is absent or
+        # even if it is missing. Without it, a still is redrawn when its file is absent or
         # when the sidecar says it was made from different inputs.
         if only:
-            if sc.index not in only:
-                if dest.exists():
-                    out[sc.index] = dest
-                continue
+            if index not in only:
+                return (dest if dest.exists() else None), False
         elif dest.exists() and not _is_stale(meta, fingerprint):
-            out[sc.index] = dest
-            continue
+            return dest, False
         hooks.check()
         if not started:
             connect(spec)
             started = True
         client = clients.get(use)
         if client is None:
-            client = clients[use] = image_client.ImageClient(use, spec.backend.comfyui_url)
-        hooks.progress("keyframes", (sc.index - 1) / max(len(spec.scenes), 1),
-                       f"Drawing keyframe {sc.index}/{len(spec.scenes)}...")
-        client.generate(prompt, dest, width, height, seed=sc.keyframe_seed,
+            client = clients[use] = image_client.ImageClient(use, spec.backend.comfyui_url,
+                                                             session(spec))
+        hooks.progress("keyframes", (index - 1) / max(len(spec.scenes), 1),
+                       f"Drawing keyframe {index}/{len(spec.scenes)}{what}...")
+        client.generate(prompt, dest, width, height, seed=seed,
                         references=[reference] if reference else None)
         meta.write_text(json.dumps(fingerprint, indent=1), encoding="utf-8")
-        hooks.log(f"  keyframe {sc.index:02d} ({use}"
-                  f"{', ' + '+'.join(keys) if reference else ''})")
-        hooks.on_artifact("keyframe", sc.index, dest)
-        out[sc.index] = dest
+        return dest, True
+
+    for sc in spec.scenes:
+        keys = reference_keys(spec, sc, engine)
+        reference, ref_keys = (_sheet_for_scene(spec, ws, keys, sheets, hooks) if keys
+                               else (None, ()))
+        use = engine if reference else "schnell"
+        who = ", " + "+".join(ref_keys) if ref_keys else ""
+
+        prompt = render_spec.keyframe_prompt(sc, spec, use, ref_keys)
+        dest, rendered = draw(sc.index, ws.keyframe(sc.index), ws.keyframe_meta(sc.index),
+                              prompt, sc.keyframe_seed, use, reference, "")
+        if dest is not None:
+            out[sc.index] = dest
+        if rendered:
+            hooks.log(f"  keyframe {sc.index:02d} ({use}{who})")
+            hooks.on_artifact("keyframe", sc.index, dest)
+
     return out
 
 
@@ -230,11 +298,12 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                  durations: Sequence[float] | None = None,
                  only: Collection[int] | None = None) -> dict[int, Path]:
     """Animate each keyframe into a clip just long enough for its narration line."""
+    from app.backend.pipeline import wan_client
     from app.backend.pipeline.wan_client import WanVideoClient, frames_for_seconds
     ws.mkdirs()
     keyframes = dict(keyframes or {})
     width, height = render_spec.video_size(spec.aspect_ratio)
-    wan = None
+    wans: dict[str, WanVideoClient] = {}
     out: dict[int, Path] = {}
 
     for sc in spec.scenes:
@@ -243,9 +312,6 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
             out[sc.index] = dest
             continue
         hooks.check()
-        if wan is None:
-            connect(spec)
-            wan = WanVideoClient(comfyui_url=spec.backend.comfyui_url)
 
         start: Path | None = None
         if sc.continue_from_prev and sc.index > 1 and ws.clip(sc.index - 1).exists():
@@ -255,8 +321,17 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
             candidate = keyframes.get(sc.index) or ws.keyframe(sc.index)
             start = candidate if Path(candidate).exists() else None
 
+        wan = wans.get(wan_client.DEFAULT_WORKFLOW)
+        if wan is None:
+            connect(spec)
+            wan = wans[wan_client.DEFAULT_WORKFLOW] = WanVideoClient(
+                wan_client.DEFAULT_WORKFLOW, spec.backend.comfyui_url, session(spec))
+
         line = durations[sc.index - 1] if durations and len(durations) >= sc.index else 3.0
-        seconds = min(line + PAD_S + XFADE_S, spec.clip.max_seconds)
+        # A scene the next one cuts into needs no dissolve tail, so it renders shorter:
+        # less GPU time, and less clip for the model to lose coherence over.
+        seconds = min(line + PAD_S + render_spec.clip_tail(sc, XFADE_S),
+                      spec.clip.max_seconds)
         frames = frames_for_seconds(seconds)
         prompt = render_spec.clip_prompt(sc, spec, has_start_image=start is not None)
 
@@ -264,7 +339,8 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                        f"Generating scene {sc.index}/{len(spec.scenes)}...")
         path = wan.generate(prompt=prompt, output_dir=str(ws.clip_raw()), width=width,
                             height=height, num_frames=frames, steps=spec.clip.steps,
-                            seed=sc.clip_seed, start_image=str(start) if start else None)
+                            seed=sc.clip_seed, start_image=str(start) if start else None,
+                            settings=spec.clip)
         Path(path).replace(dest)
         ws.smooth(sc.index).unlink(missing_ok=True)  # stale the moment the clip changes
         hooks.log(f"  clip {sc.index:02d}: {frames} frames"
@@ -293,7 +369,7 @@ def ensure_smooth(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
         hooks.check()
         if smoother is None:
             connect(spec)
-            smoother = SmoothClient(spec.backend.comfyui_url)
+            smoother = SmoothClient(spec.backend.comfyui_url, session(spec))
         hooks.progress("smooth", (sc.index - 1) / max(len(spec.scenes), 1),
                        f"Smoothing clip {sc.index}/{len(spec.scenes)} to 48 fps...")
         smoother.smooth(src, dest, src_fps=24.0, upscale=spec.upscale)

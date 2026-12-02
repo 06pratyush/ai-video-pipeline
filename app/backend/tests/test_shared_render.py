@@ -161,6 +161,54 @@ def test_keyframe_uses_every_cast_member():
     assert "ann+boat" in keyframes[1]["refs"][0]
 
 
+def test_reference_image_and_prompt_describe_the_same_characters():
+    """The prompt names characters by position, so it must match the picture that exists.
+
+    The stitched sheet was named after the scene's cast but built from whichever sheets
+    happened to exist, and the prompt was written from the cast as well. A character with
+    no sheet drawn yet therefore produced a file called `_sheet_a+b+c.png` holding two
+    people, a prompt announcing three, and -- worse -- a cache entry that a later scene
+    with all three present would happily reuse.
+    """
+    story = _story(characters={k: {"description": k.upper(), "seed": i}
+                               for i, k in enumerate(("ann", "boat", "gull", "dog"))})
+    story["scenes"] = [{"narration": "one", "prompt": "all four",
+                        "motion": "they move", "cast": ["ann", "boat", "gull", "dog"]}]
+    spec = RS.story_to_spec(story)
+    ws = _ws()
+    with _no_gpu() as calls:
+        sheets = ST.ensure_sheets(spec, ws)
+        ST.ensure_keyframes(spec, ws, sheets=sheets)
+    key = [c for c in calls if c["dest"].parent.name == "keyframes"][0]
+    assert len(key["refs"]) == 1
+    name = Path(key["refs"][0]).name
+    # Capped at three, and the file name lists exactly the three in it.
+    assert name == "_sheet_ann+boat+gull.png", name
+    assert "showing 3 characters" in key["prompt"], key["prompt"]
+    assert "DOG" not in key["prompt"], "the prompt described a character not in the picture"
+    for who in ("ANN", "BOAT", "GULL"):
+        assert who in key["prompt"]
+
+
+def test_a_character_with_no_sheet_does_not_desync_the_stitch():
+    """A missing sheet must shrink the name and the prompt together, not just the image."""
+    story = _story(characters={k: {"description": k.upper(), "seed": i}
+                               for i, k in enumerate(("ann", "boat", "gull"))})
+    story["scenes"] = [{"narration": "one", "prompt": "three of them",
+                        "motion": "they move", "cast": ["ann", "boat", "gull"]}]
+    spec = RS.story_to_spec(story)
+    ws = _ws()
+    with _no_gpu() as calls:
+        sheets = ST.ensure_sheets(spec, ws)
+        ws.sheet("boat").unlink()          # as if that sheet had never been drawn
+        ST.ensure_keyframes(spec, ws, sheets=sheets)
+    key = [c for c in calls if c["dest"].parent.name == "keyframes"][0]
+    name = Path(key["refs"][0]).name
+    assert name == "_sheet_ann+gull.png", name
+    assert "showing 2 characters" in key["prompt"], key["prompt"]
+    assert "BOAT" not in key["prompt"], "the prompt still announced the missing character"
+
+
 def test_keyframes_only_ever_reference_character_sheets():
     """Never another scene's keyframe: that bled whole compositions between shots."""
     spec = RS.story_to_spec(_story())
@@ -341,6 +389,685 @@ def test_spec_from_project_reads_declared_characters():
     assert spec.scenes[0].cast == ("ann",)
     assert spec.scenes[0].motion == "she turns, slow push-in"
     assert spec.scenes[0].composition == "{ann} waits"
+
+
+# --------------------------------------------------------- the edit, shared by both
+
+
+def test_narration_splits_into_one_line_per_scene():
+    """The app had one block of narration, which is why its scenes could not be timed."""
+    from app.backend.pipeline.story_edit import split_narration
+    text = ("Long ago the world had forgotten. Rain began to fall. Noah built a boat of "
+            "wood. The animals came two by two. Then the waters rose. At last a dove "
+            "returned.")
+    for n in (2, 3, 6):
+        lines = split_narration(text, n)
+        assert len(lines) == n, (n, lines)
+        assert all(line.strip() for line in lines), lines
+        # Nothing is lost and nothing is duplicated.
+        assert " ".join(lines).split() == text.split()
+        # Lines break on sentence ends, so none starts mid-sentence.
+        for line in lines:
+            assert line[0].isupper(), line
+    # Degenerate inputs do not explode.
+    assert split_narration("", 4) == []
+    assert split_narration("one two", 1) == ["one two"]
+    short = split_narration("Hello there world.", 9)
+    assert 0 < len(short) <= 3 and all(s for s in short), short
+
+
+def test_the_app_and_the_cli_now_cut_the_film_the_same_way():
+    """One edit, one encode, driven by a spec the app builds from its own database rows."""
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the edit was not rendered)")
+        return
+    from app.backend.pipeline import edit as EDIT
+    from app.backend.pipeline import ffmpeg_tools as FT
+    from app.backend.pipeline import story_edit as E
+    from app.backend.services import project_spec
+    Project, Scene = _models()
+
+    narration = ("Rain began to fall. Noah built a boat of wood. At last a dove returned.")
+    project = Project(name="ark", topic="t", voice="af_sarah", script=narration)
+    rows = [Scene(project_id="p", index=i, prompt=f"scene {i}",
+                  motion_prompt="it moves, slow push-in") for i in range(3)]
+    lines = E.split_narration(narration, len(rows))
+    assert len(lines) == 3
+    spec = project_spec.spec_from_project(
+        project, rows, {"aspect_ratio": "16:9", "scene_pacing": "fast"}, {},
+        narration_lines=lines)
+    assert [sc.narration for sc in spec.scenes] == lines, "per-scene narration never arrived"
+
+    ws = _ws()
+    durations = [2.0, 1.5, 2.5]
+    for i, seconds in enumerate(durations, 1):
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"sine=f=330:d={seconds}", "-ar", "24000",
+                        str(ws.audio(i))], check=True, capture_output=True)
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", f"testsrc2=s=192x108:r=24:d={seconds + 1}",
+                        "-pix_fmt", "yuv420p", str(ws.clip(i))], check=True,
+                       capture_output=True)
+
+    final = EDIT.render_edit(spec, ws, durations, heard=[[], [], []],
+                             post=["color_grade_cinematic", "film_grain_subtle"])
+    assert final.exists(), "no film came out of the edit"
+
+    # Again with a relative `dest` and `music`, which is how the app passes them. The
+    # final pass runs under cwd=ws.root, so an unresolved relative path is looked for
+    # inside the workspace: the app's first real render died exactly here, on a
+    # background_music.flac that was sitting where it said it was.
+    try:
+        rel_dest = Path(os.path.relpath(ws.root / "relative.mp4", Path.cwd()))
+        rel_music = Path(os.path.relpath(ws.root / "music.flac", Path.cwd()))
+    except ValueError:        # a different drive; nothing to prove here
+        print("    (workspace is on another drive; relative-path edit not exercised)")
+    else:
+        assert not rel_dest.is_absolute() and not rel_music.is_absolute()
+        subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                        "-i", "anullsrc=r=48000:cl=mono", "-t", "3",
+                        str(ws.root / "music.flac")], check=True, capture_output=True)
+        second = EDIT.render_edit(spec, ws, durations, heard=[[], [], []],
+                                  dest=rel_dest, music=rel_music)
+        assert second.is_absolute(), f"render_edit returned a relative path: {second}"
+        assert second.exists(), "a relative dest produced no film"
+        # Where the caller asked, not where cwd=ws.root would have put it. Stated as an
+        # equality rather than "not inside the workspace": rel_dest reaches the temp dir
+        # with `..` segments, so ws.root/rel_dest normalises back to the same file and
+        # that check is vacuous on Linux -- which is how CI caught it and this machine
+        # did not.
+        assert second == rel_dest.resolve(), (
+            f"the film landed at {second}, not at the caller's {rel_dest.resolve()}")
+
+    # The film ends where the voice ends: that is the whole point of the slot timeline.
+    want = sum(d + RS.PAD_S for d in durations)
+    got = FT.ffprobe_duration(final)
+    assert abs(got - want) < 0.2, f"film is {got:.3f}s, narration timeline is {want:.3f}s"
+
+    # Captions were timed and burned, and the OTIO landed beside the film.
+    assert (ws.root / "captions.ass").exists()
+    words = json.loads((ws.root / "captions_words.json").read_text(encoding="utf-8"))
+    assert [w["word"] for w in words] == narration.split(), "captions lost the script"
+    assert words[0]["start"] >= 0 and words[-1]["end"] <= want + 0.01
+    assert (ws.root / "edit.otio").exists()
+    timeline = json.loads((ws.root / "edit.otio").read_text(encoding="utf-8"))
+    assert timeline["metadata"]["ai_video_studio"]["scenes"] == 3
+
+    # One encode, not six: the old app path wrote concat/interpolated/merged/upscaled/
+    # aspect/postprocessed MP4s on the way, and none of those exist any more.
+    leftovers = [n for n in ("concat.mp4", "interpolated.mp4", "merged.mp4",
+                             "upscaled.mp4", "aspect.mp4", "postprocessed.mp4")
+                 if (ws.root / "scenes" / n).exists() or (ws.root / "final" / n).exists()]
+    assert not leftovers, leftovers
+
+
+def test_skill_post_processing_is_filters_not_extra_encodes():
+    from app.backend.pipeline import edit as EDIT
+    chain = EDIT.post_filters(["color_grade_cinematic", "nonsense", "film_grain_subtle"])
+    assert "curves=" in chain and "noise=" in chain
+    assert "nonsense" not in chain, "an unknown effect reached the filter graph"
+    assert EDIT.post_filters([]) == ""
+    # Every name ffmpeg_merger's chain understood still maps to something here, or a
+    # skill that used to look graded would silently stop being graded.
+    merger = (ROOT / "app/backend/pipeline/ffmpeg_merger.py").read_text(encoding="utf-8")
+    for name in EDIT.POST_FILTERS:
+        assert name in merger or name.startswith("color_grade_"), name
+    for skill in sorted((ROOT / "app" / "skills").glob("*.json")):
+        data = json.loads(skill.read_text(encoding="utf-8"))
+        for effect in data.get("post_processing", []) or []:
+            assert effect in EDIT.POST_FILTERS, f"{skill.name} asks for {effect}"
+
+
+# ------------------------------------------------- camera words, closing stills, OTIO
+
+
+@contextmanager
+def _no_wan():
+    """Swap WanVideoClient for a stub that records which workflow it was built with."""
+    from app.backend.pipeline import wan_client as WC
+    real = WC.WanVideoClient
+    calls: list[dict] = []
+
+    class _FakeWan:
+        def __init__(self, workflow_path=WC.DEFAULT_WORKFLOW, comfyui_url=None, session=None):
+            self.workflow = workflow_path
+
+        def generate(self, prompt, output_dir, **kw):
+            dest = Path(output_dir) / f"fake_{len(calls)}.mp4"
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(b"\x00")
+            calls.append({"workflow": self.workflow, "prompt": prompt, **kw})
+            return str(dest)
+
+    WC.WanVideoClient = _FakeWan
+    try:
+        yield calls
+    finally:
+        WC.WanVideoClient = real
+
+
+def test_named_camera_moves_become_the_same_words_every_time():
+    """A move named once is a move described identically in every scene that names it."""
+    spec = RS.story_to_spec(_story())
+    for key, words in RS.CAMERA_MOVES.items():
+        sc = RS.SceneSpec(index=1, narration="n", composition="c", motion="he turns",
+                          camera=key.upper() + "  ")          # case and space tolerated
+        assert RS.camera_phrase(sc) == words, key
+        prompt = RS.clip_prompt(sc, spec, has_start_image=True)
+        assert words in prompt
+        assert key not in prompt, f"the raw key {key!r} leaked into the prompt"
+    # Free text is still free text, so stories written before this keep working.
+    free = RS.SceneSpec(index=1, narration="n", composition="c", motion="he turns",
+                        camera="handheld, drifting slightly")
+    assert RS.camera_phrase(free) == "handheld, drifting slightly"
+    # And a scene with no camera says nothing about one.
+    quiet = RS.SceneSpec(index=1, narration="n", composition="c", motion="he turns")
+    assert RS.camera_phrase(quiet) is None
+    assert RS.clip_prompt(quiet, spec, has_start_image=True) == "he turns"
+
+
+def test_every_scene_renders_through_the_one_verified_workflow():
+    """Only wan22_ti2v_5b_gguf.json ships, because it is the only one that was rendered.
+
+    ComfyUI also has WanCameraImageToVideo and WanFirstLastFrameToVideo built in, and
+    workflows using them pass the /object_info check that doctor.py runs -- that check only
+    proves the node classes load. Rendering through them with Wan2.2 TI2V-5B does not work:
+    the camera node raises on a tensor built at Wan2.1's VAE stride, and the first/last
+    frame node returns a clip with no relation to either conditioning image. Both were
+    deleted after being rendered. This test is here so neither comes back untested.
+    """
+    from app.backend.pipeline import wan_client as WC
+    shipped = sorted(p.name for p in (ROOT / "app" / "workflows").glob("wan*.json"))
+    assert shipped == ["wan22_ti2v_5b_gguf.json"], shipped
+    assert WC.DEFAULT_WORKFLOW.endswith(shipped[0])
+
+    spec = RS.story_to_spec(_story())
+    ws = _ws()
+    with _no_gpu():
+        ST.ensure_keyframes(spec, ws, sheets=ST.ensure_sheets(spec, ws))
+        with _no_wan() as clips:
+            ST.ensure_clips(spec, ws, durations=[3.0, 3.0])
+    assert len(clips) == 2
+    for call in clips:
+        assert call["workflow"] == WC.DEFAULT_WORKFLOW, call["workflow"]
+        assert call["start_image"], "a keyframe existed but was not used to lead the clip"
+        assert "end_image" not in call and "camera" not in call
+
+
+def test_a_story_asking_for_a_closing_still_is_told_why_it_cannot_have_one():
+    """Silently ignoring keyframe_end would let someone author a scene that never works."""
+    story = _story()
+    story["scenes"][0]["keyframe_end"] = "{ann} on the dock, the rope now untied"
+    try:
+        RS.story_to_spec(story)
+        raise AssertionError("keyframe_end was accepted")
+    except RS.SpecError as e:
+        text = str(e).lower()
+        assert "keyframe_end" in text and "scene 1" in text, str(e)
+        # The message has to say why, or it reads as an arbitrary restriction.
+        assert "ti2v-5b" in text or "first" in text, str(e)
+
+
+def test_otio_export_lands_every_clip_on_its_slot():
+    """The .otio and the .mp4 come from one set of numbers, so they cannot disagree."""
+    from app.backend.pipeline import otio_export as OT
+    from app.backend.pipeline import story_edit as E
+    durs, pad, rate = [5.625, 4.475, 5.15, 6.5], 0.35, 48.0
+    xfades = [0.4, 0.0, 0.4]                     # scene 2 cuts into scene 3
+    slots = E.slots(durs, pad)
+    timeline = OT.build_timeline(
+        "demo", [(f"scene {i:02d}", Path(f"clips/{i:02d}.mp4"), length)
+                 for i, (_, length) in enumerate(slots, 1)],
+        xfades, rate, narration=Path("narration.wav"))
+    starts = OT.clip_starts(timeline)
+    for got, (want, _) in zip(starts, slots):
+        # Whole frames, so each start may sit up to half a frame off its exact second.
+        assert abs(got - want) <= 0.5 / rate, f"clip at {got}s, slot starts at {want}s"
+    # Rounding must not accumulate: the last clip still ends on the narration timeline.
+    track = timeline["tracks"]["children"][0]["children"]
+    total = sum(c["source_range"]["duration"]["value"] for c in track
+                if c["OTIO_SCHEMA"].startswith("Clip")) / rate
+    assert abs(total - sum(d + pad for d in durs)) <= 0.5 / rate, total
+    # One transition per dissolve and none per cut, each beginning on the cut itself.
+    kinds = [c["OTIO_SCHEMA"] for c in track]
+    assert kinds.count("Transition.1") == 2, kinds
+    dissolve = next(c for c in track if c["OTIO_SCHEMA"] == "Transition.1")
+    assert dissolve["in_offset"]["value"] == 0
+    assert dissolve["out_offset"]["value"] == round(0.4 * rate)
+    assert timeline["metadata"]["ai_video_studio"] == {
+        "fps": rate, "scenes": 4, "cuts": 1, "dissolves": 2}
+    # Audio rides alongside, and every media reference is a real URL.
+    assert [t["name"] for t in timeline["tracks"]["children"]] == ["Video", "Narration"]
+    for c in track:
+        if c["OTIO_SCHEMA"].startswith("Clip"):
+            assert c["media_reference"]["target_url"].startswith("file:")
+
+
+# ------------------------------------------------------- clip settings and the sweep
+#
+# Until v2.1 every clip setting lived inside the Wan workflow JSON and no code path could
+# change one, so the settings most suspected of hurting motion were unmeasurable. These
+# tests pin both halves: that a ClipSettings reaches the sampler, and that passing none
+# leaves the workflow exactly as it is on disk (every pre-v2.1 caller relies on that).
+
+
+def _sweep():
+    """Load scripts/sweep_clip.py, which is a script rather than an importable module."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(
+        "sweep_clip", ROOT / "scripts" / "sweep_clip.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _wan_template():
+    from app.backend.pipeline.comfy_client import load_workflow
+    return load_workflow(str(ROOT / "app" / "workflows" / "wan22_ti2v_5b_gguf.json"))
+
+
+def test_clip_settings_reach_the_wan_sampler():
+    from app.backend.pipeline import wan_client
+    tpl = _wan_template()
+    settings = RS.ClipSettings(shift=3.0, cfg=2.5, steps=31, sampler="dpmpp_2m",
+                               scheduler="beta", negative="mush")
+    wf = wan_client.build_workflow(tpl, "a boat", 480, 832, 121, None, 7, settings=settings)
+    sampler = wf["sampler"]["inputs"]
+    assert sampler["cfg"] == 2.5, "cfg never reached the sampler"
+    assert sampler["sampler_name"] == "dpmpp_2m"
+    assert sampler["scheduler"] == "beta"
+    assert sampler["steps"] == 31, "ClipSettings.steps was ignored"
+    assert wf["shift"]["inputs"]["shift"] == 3.0, "flow shift never reached ModelSamplingSD3"
+    assert wf["negative"]["inputs"]["text"] == "mush"
+    # An explicit steps argument is the CLI's --steps override and must still win.
+    wf2 = wan_client.build_workflow(tpl, "a boat", 480, 832, 121, 8, 7, settings=settings)
+    assert wf2["sampler"]["inputs"]["steps"] == 8
+
+
+def test_wan_workflow_is_untouched_without_settings():
+    from app.backend.pipeline import wan_client
+    tpl = _wan_template()
+    wf = wan_client.build_workflow(tpl, "a boat", 480, 832, 121, 20, 7)
+    for node, field in (("sampler", "cfg"), ("sampler", "sampler_name"),
+                        ("sampler", "scheduler"), ("shift", "shift"), ("negative", "text")):
+        assert wf[node]["inputs"][field] == tpl[node]["inputs"][field], (
+            f"{node}.{field} changed when no settings were passed")
+
+
+def test_sweep_grid_is_the_product_of_its_axes():
+    import argparse
+    sweep = _sweep()
+    base = RS.ClipSettings()
+    args = argparse.Namespace(shift=None, cfg="3.5,5.0", steps=None, sampler=None,
+                              seconds=None, pstyle="off,on", neg="keep,trim", rife=None,
+                              default_seconds=3.5)
+    grid = sweep.cells(args, base)
+    assert len(grid) == 8, f"2 x 2 x 2 should be 8 cells, got {len(grid)}"
+    assert len({sweep.slug(c) for c in grid}) == 8, "two cells produced the same slug"
+    # An axis nobody names stays at today's value, so the default run is today's pipeline.
+    plain = argparse.Namespace(shift=None, cfg=None, steps=None, sampler=None, seconds=None,
+                               pstyle=None, neg=None, rife=None, default_seconds=3.5)
+    one = sweep.cells(plain, base)
+    assert len(one) == 1
+    assert one[0]["shift"] == base.shift and one[0]["cfg"] == base.cfg
+    assert one[0]["steps"] == base.steps and one[0]["sampler"] == base.sampler
+    assert one[0]["neg"] == "keep" and one[0]["pstyle"] == "off"
+    assert sweep.settings_for(one[0], base) == base, (
+        "the default cell does not reproduce today's settings")
+
+
+def test_sweep_slug_is_stable_and_safe_as_a_filename():
+    import argparse
+    sweep = _sweep()
+    cell = {"shift": 8.0, "cfg": 5.0, "steps": 20, "sampler": "uni_pc", "seconds": 3.5,
+            "pstyle": "off", "neg": "keep", "rife": "off"}
+    first = sweep.slug(cell)
+    assert first == sweep.slug(dict(cell)), "the slug is not deterministic"
+    assert first == "sh8_cfg5_st20_uni_pc_s3.5_poff_nkeep_roff", first
+    # The slug is a cache key *and* a file name, so a sampler with a slash cannot escape.
+    nasty = sweep.slug({**cell, "sampler": "a/b\c:d"})
+    assert "/" not in nasty and "\\" not in nasty and ":" not in nasty, nasty
+
+    # The seed is an input to the render, so it has to be in the key. It was not: --seed
+    # reached wan.generate() and the record, but not the slug, so a second seed into the
+    # same folder reported every cell "reused" and returned the first seed's numbers.
+    # That turns a three-seed sampling check into one sample printed three times.
+    a, b = sweep.slug(cell, 11), sweep.slug(cell, 24)
+    assert a != b, f"two seeds share one cache key: {a}"
+    assert a.endswith("_seed11") and b.endswith("_seed24"), (a, b)
+    assert a.startswith(first), "the seed suffix changed the rest of the name"
+    assert sweep.slug(cell, 11) == a, "the seeded slug is not deterministic"
+    assert sweep.slug(cell) == first, "omitting the seed changed the unseeded name"
+    args = argparse.Namespace(shift=None, cfg=None, steps=None, sampler=None, seconds=None,
+                              pstyle="sometimes", neg=None, rife=None, default_seconds=3.5)
+    try:
+        sweep.cells(args, RS.ClipSettings())
+    except SystemExit:
+        pass
+    else:
+        raise AssertionError("an unknown --pstyle value was accepted")
+
+
+def test_sweep_pstyle_axis_is_bug_three_as_a_measurement():
+    """The style suffix is the bug PR 1 removed; here it is an axis, not an argument."""
+    sweep = _sweep()
+    spec = RS.story_to_spec(json.loads(SAMPLE.read_text(encoding="utf-8")))
+    scene = spec.scenes[1]
+    off = sweep.prompt_for({"pstyle": "off"}, scene, spec)
+    on = sweep.prompt_for({"pstyle": "on"}, scene, spec)
+    assert spec.style and spec.style not in off, "pstyle=off still carried the style"
+    assert on.endswith(spec.style), "pstyle=on did not append the style"
+    assert on.startswith(off)
+
+
+def test_sweep_contact_sheet_tiles_without_overlap():
+    sweep = _sweep()
+    w, h = 270, 320
+    spots = sweep.xstack_layout(6, 3, w, h).split("|")
+    assert len(spots) == len(set(spots)) == 6, "two tiles landed on the same spot"
+    assert spots[0] == "0_0" and spots[2] == f"{2 * w}_0" and spots[3] == f"0_{h}"
+
+
+def test_sweep_tile_captions_name_only_what_differs():
+    """A tile caption truncates at the tile's width, so it must start with the difference."""
+    sweep = _sweep()
+    base = {"shift": 8.0, "cfg": 5.0, "steps": 20, "sampler": "uni_pc", "seconds": 5.0,
+            "pstyle": "off", "neg": "keep", "rife": "off"}
+    cells = [base, {**base, "neg": "trim"}]
+    assert sweep.short_labels(cells) == ["neg=keep", "neg=trim"]
+    two = [base, {**base, "neg": "trim", "cfg": 3.5}]
+    assert sweep.short_labels(two) == ["cfg=5 neg=keep", "cfg=3.5 neg=trim"]
+    # A single cell has nothing to contrast with, so it keeps its full slug.
+    assert sweep.short_labels([base]) == [sweep.slug(base)]
+    assert sweep.short_labels([]) == []
+
+
+def test_sweep_contact_sheet_actually_renders_with_its_caption():
+    """The captioned filter graph has to survive FFmpeg's own parser, not just look right.
+
+    The first real sweep built its graph with a double-escaped Windows font path. FFmpeg
+    read the doubled backslash as an escaped backslash and the drive colon then ended the
+    option ("No option name near '/Windows/Fonts/arial.ttf:text=...'"), so the whole
+    contact sheet was lost. Checking tile geometry alone never touched that.
+    """
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the contact sheet was not rendered)")
+        return
+    sweep = _sweep()
+    assert sweep.escape_drawtext("C:/Windows/Fonts/arial.ttf") == r"C\:/Windows/Fonts/arial.ttf"
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        clips = []
+        for i, name in enumerate(("neg=keep", "neg=trim", "neg=off")):
+            src = tmp / f"{i}.mp4"
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
+                            "-i", f"testsrc2=s=160x288:r=24:d=1", "-pix_fmt", "yuv420p",
+                            str(src)], check=True, capture_output=True)
+            clips.append((name, src))
+        dest = sweep.contact_sheet(clips, tmp / "contact.mp4", tile_h=160)
+        assert dest is not None and dest.exists(), "the contact sheet did not render"
+        # Three clips tile as a 2x2 grid with one black cell, so the sheet is 2 tiles wide.
+        probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
+                                "-show_entries", "stream=width,height", "-of",
+                                "csv=p=0:s=x", str(dest)], capture_output=True, text=True)
+        w, h = (int(v) for v in probe.stdout.strip().split("x")[:2])
+        tw, th = sweep.tile_size(clips[0][1], 160)
+        assert (w, h) == (tw * 2, th * 2), f"sheet is {w}x{h}, wanted {tw * 2}x{th * 2}"
+        assert dest.with_suffix(".png").exists(), "no still was written beside the sheet"
+
+
+def test_motion_stats_separates_a_static_clip_from_a_moving_one():
+    """The metric's whole job: tell 'nothing happened' apart from 'something moved'."""
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; motion_stats not exercised)")
+        return
+    sweep = _sweep()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        still, moving = tmp / "still.mp4", tmp / "moving.mp4"
+        for src, dest in (("color=c=navy:s=160x160:r=24:d=1", still),
+                          ("testsrc2=s=160x160:r=24:d=1", moving)):
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", src,
+                            "-pix_fmt", "yuv420p", str(dest)], check=True,
+                           capture_output=True)
+        flat, busy = sweep.motion_stats(still), sweep.motion_stats(moving)
+        assert flat["frames_measured"] > 10 and busy["frames_measured"] > 10
+        assert flat["motion_mean"] < 0.1, (
+            f"a single-colour clip measured as moving: {flat['motion_mean']}")
+        assert busy["motion_mean"] > flat["motion_mean"] * 10, (
+            f"a moving clip did not out-measure a still one: {busy} vs {flat}")
+        assert sweep.rank([{"motion_jerk": 2.0}, {"motion_jerk": 0.5},
+                           {"motion_jerk": None}])[0]["motion_jerk"] == 0.5
+
+
+def test_a_relative_workspace_root_still_finds_its_own_files():
+    """The app's first real render died here, on a file that was sitting right there.
+
+    `generation_queue` builds `Path("app/projects")/<id>` -- relative. The edit's final
+    pass runs with `cwd` set to the workspace so the subtitles filter can name
+    `captions.ass` without escaping an absolute path into a filtergraph. Every other path
+    in that command is then resolved against the workspace too, so a relative root became
+    `app/projects/<id>/app/projects/<id>/narration.wav` and ffmpeg reported it missing.
+
+    The CLI never saw it: `render_story` builds from ROOT, so its paths are absolute. Nor
+    could the existing end-to-end edit test, whose fixture is a `TemporaryDirectory` --
+    absolute by construction. The fixture differed from production in the one detail that
+    mattered, which is why this is pinned on the Workspace itself rather than on the edit.
+    """
+    ws = ST.Workspace(Path("app/projects/pinned-relative"))
+    assert ws.root.is_absolute(), f"a relative root survived: {ws.root}"
+    for path in (ws.root / "narration.wav", ws.audio(1), ws.clip(2), ws.keyframe(3),
+                 ws.smooth(4), ws.sheet("ann"), ws.stitch(("ann", "boat"))):
+        assert path.is_absolute(), f"{path} is relative; cwd changes will break it"
+    # The names and layout are unchanged by resolving -- only the leading part.
+    assert ws.clip(2).name == "02.mp4" and ws.clip(2).parent.name == "clips"
+    assert ws.root.name == "pinned-relative"
+    assert ST.Workspace(Path("app/projects/x")).root != ST.Workspace(Path("app/y")).root
+
+
+def test_gemma_returns_exactly_the_number_of_scenes_asked_for():
+    """num_scenes reaches the model as a sentence, so it is a request, not a constraint.
+
+    Nothing downstream clamped it and a scene row is written per prompt returned, so the
+    app asked for 3 scenes and rendered 6 -- double the time and double the film, with
+    the interface still showing the 3 that were requested. Gemma did this on the app's
+    first verification render; it is not a hypothetical.
+    """
+    from app.backend.pipeline import gemma_client as G
+    narration = "One sentence here. A second one follows. And a third to close."
+
+    too_many = [f"prompt {i}" for i in range(6)]
+    got = G.fit_to_scenes(too_many, narration, 3)
+    assert len(got) == 3 and got == too_many[:3], got
+
+    exact = [f"prompt {i}" for i in range(3)]
+    assert G.fit_to_scenes(exact, narration, 3) == exact
+
+    too_few = ["only one"]
+    topped = G.fit_to_scenes(too_few, narration, 3)
+    assert len(topped) == 3, topped
+    assert topped[0] == "only one", "a model's own prompts must be kept, not replaced"
+    assert all(isinstance(p, str) and p for p in topped), topped
+
+    assert G.fit_to_scenes([], narration, 2) == G.narration_prompts(narration, 2)[:2]
+
+    # And the helper is actually wired in, with no Ollama: a client whose `call` hands
+    # back six prompts must still produce three. Testing the helper alone would pass
+    # happily with the call site reverted to `return prompts`.
+    client = G.GemmaClient() if hasattr(G, "GemmaClient") else G.Gemma()
+    client.call = lambda prompt, system=None: json.dumps([f"scene {i}" for i in range(6)])
+    out = client.generate_video_prompts(narration, 3)
+    assert len(out) == 3, f"the model's six prompts were not clamped to three: {out}"
+    assert out == [f"scene {i}" for i in range(3)], out
+
+
+def test_a_scene_that_names_an_uncast_character_is_warned_about():
+    """Scene 5 drew a sailing ship because it talked about the ark without casting it.
+
+    The render was never wrong in the sense of failing: the cast said one character, so
+    one reference went to the model, and the rest of the sentence was invented. Nothing
+    anywhere said that the scene's own words had asked for more than its cast supplied.
+    """
+    story = _story(scenes=[
+        # Explicit cast, and the text writes a placeholder it leaves out. fill() will
+        # paste BOAT THE VESSEL into the prompt with no reference image behind it.
+        {"narration": "one", "prompt": "{ann} beside {boat}", "motion": "she waves",
+         "cast": ["ann"]},
+        # The key as a plain word rather than a placeholder: a guess, reported quietly.
+        {"narration": "two", "prompt": "the boat at anchor", "motion": "{ann} climbs aboard",
+         "cast": ["ann"]},
+        # Correct: cast matches what the text names. Must stay silent.
+        {"narration": "three", "prompt": "{ann} beside {boat}", "motion": "the sail lifts",
+         "cast": ["ann", "boat"]},
+        # The case this CANNOT catch, pinned so nobody believes otherwise: the character
+        # is described without being named, which is exactly what sample scene 5 does.
+        {"narration": "four", "prompt": "an enormous half-built wooden vessel on dry land",
+         "motion": "{ann} carries a plank", "cast": ["ann"]},
+    ])
+    spec = RS.story_to_spec(story)
+
+    named, implied = RS.uncast_mentions(spec.scenes[0], spec.characters)
+    assert named == ("boat",) and implied == (), (named, implied)
+    named, implied = RS.uncast_mentions(spec.scenes[1], spec.characters)
+    assert named == () and implied == ("boat",), (named, implied)
+    assert RS.uncast_mentions(spec.scenes[2], spec.characters) == ((), ())
+    assert RS.uncast_mentions(spec.scenes[3], spec.characters) == ((), ()), (
+        "a described-but-unnamed character is not detectable by scanning; if this ever "
+        "starts passing, GAP-16 can be closed rather than narrowed")
+
+    warnings = RS.cast_warnings(spec)
+    assert len(warnings) == 2, warnings
+    assert "scene 01" in warnings[0] and "{boat}" in warnings[0], warnings[0]
+    assert "will invent one" in warnings[0], warnings[0]
+    assert "scene 02" in warnings[1] and "'boat'" in warnings[1], warnings[1]
+    assert not any("scene 03" in w or "scene 04" in w for w in warnings), warnings
+
+    # A scene with no explicit cast takes its cast from its placeholders, so it cannot
+    # trip the loud branch however it is written. Only a hand-written cast can.
+    loose = RS.story_to_spec(_story(scenes=[
+        {"narration": "one", "prompt": "{ann} beside {boat}", "motion": "she waves"}]))
+    assert RS.cast_warnings(loose) == [], RS.cast_warnings(loose)
+
+    # And the warning actually reaches a surface: both of them log through Hooks.
+    said: list[str] = []
+    ws = _ws()
+    with _no_gpu():
+        ST.ensure_keyframes(spec, ws, ST.Hooks(log=said.append),
+                            sheets=ST.ensure_sheets(spec, ws))
+    assert any("WARNING" in line and "scene 01" in line for line in said), said
+
+
+def test_sweep_seeds_are_replicates_and_a_cell_is_a_distribution():
+    """A seed is averaged over, never chosen between, and the table must say so.
+
+    The seed moved a clip six-fold on one scene at identical settings -- further than any
+    prompt variant measured here -- so a cell rendered at one seed is a point estimate
+    with no error bar, and two such points are a comparison of dice. The aggregation keeps
+    one row per cell on purpose: as a grid axis, seeds would be ranked individually and
+    invite reading a setting's luckiest roll as that setting's quality.
+    """
+    sweep = _sweep()
+
+    assert sweep.seeds_for(1013, 1) == [1013], "one seed must be the scene's own"
+    assert sweep.seeds_for(1013, 3) == [1013, 2013, 3013], sweep.seeds_for(1013, 3)
+    assert len(set(sweep.seeds_for(7, 5))) == 5, "derived seeds collide"
+    try:
+        sweep.seeds_for(11, 0)
+        raise AssertionError("--seeds 0 was accepted")
+    except SystemExit:
+        pass
+
+    cell = {"shift": 8.0, "cfg": 5.0, "steps": 20, "sampler": "uni_pc", "seconds": 5.0,
+            "pstyle": "off", "neg": "keep", "rife": "off"}
+    # The real scene-13 numbers, which is where the single-seed reading went wrong.
+    runs = [{"seed": 1013, "clip": "a.mp4", "wall_s": 371.0, "motion_mean": 3.0918,
+             "motion_jerk": 5.8174, "bright_sd": 12.6965, "bright_range": 44.267},
+            {"seed": 2013, "clip": "b.mp4", "wall_s": 472.0, "motion_mean": 1.8762,
+             "motion_jerk": 0.9372, "bright_sd": 2.3707, "bright_range": 8.332},
+            {"seed": 3013, "clip": "c.mp4", "wall_s": 410.0, "motion_mean": 3.8866,
+             "motion_jerk": 4.6341, "bright_sd": 9.0264, "bright_range": 28.226}]
+    row = sweep.aggregate(cell, runs)
+
+    assert row["n"] == 3 and row["seeds"] == [1013, 2013, 3013], row
+    assert abs(row["motion_jerk"] - 3.7962) < 1e-3, row["motion_jerk"]
+    assert abs(row["motion_jerk_sd"] - 2.5457) < 1e-3, row["motion_jerk_sd"]
+    # The spread is most of the gap this cell was once compared across. That is the
+    # whole point of printing it, so it must be carried, not dropped.
+    assert row["motion_jerk_sd"] > 2.0, row
+    assert row["wall_s"] == 1253.0, row["wall_s"]
+    assert row["slug"] == sweep.slug(cell), "an aggregated row is named for the cell"
+
+    # The sheet shows the typical run, not the calmest -- otherwise every setting is
+    # represented by its luckiest seed and the bias comes straight back.
+    assert row["clip"] == "c.mp4", f"expected the run nearest the mean, got {row['clip']}"
+    assert row["seed"] == 3013, row["seed"]
+
+    one = sweep.aggregate(cell, [runs[0]])
+    assert one["n"] == 1 and one["motion_jerk_sd"] == 0.0, one
+    assert sweep._pm(3.7962, 2.5457, 3) == "3.7962 ±2.5457"
+    assert sweep._pm(3.7962, 0.0, 1) == "3.7962", "n=1 must not print a fake spread"
+    assert sweep._pm(None, None, 3) == "-"
+
+
+def test_motion_stats_tells_an_exposure_pulse_from_a_morph():
+    """A brightness flash raises motion_jerk as hard as a morph; bright_sd is the tell.
+
+    This is the hole that let the v2.1 verification render be misread: scene 13 took the
+    worst jerk in the film from a clip whose subject never deformed and whose middle
+    frames carried a whole-image flash. The two clips here are the extreme cases -- one
+    changes only its exposure and nothing else, the other moves at a steady exposure --
+    and the metric has to tell them apart, because the jerk alone cannot.
+    """
+    import shutil as _shutil
+    import subprocess
+    if not _shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the exposure discriminator is not exercised)")
+        return
+    sweep = _sweep()
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(tmp)
+        pulse, moving = tmp / "pulse.mp4", tmp / "moving.mp4"
+        # A solid colour fading in and out: every pixel changes together, no geometry at
+        # all. Whatever jerk this scores is purely exposure, by construction.
+        builds = (
+            ("color=c=gray:s=160x160:r=24:d=2,"
+             "fade=t=in:st=0:d=1,fade=t=out:st=1:d=1", pulse),
+            ("testsrc2=s=160x160:r=24:d=2", moving),
+        )
+        for src, dest in builds:
+            subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", src,
+                            "-pix_fmt", "yuv420p", str(dest)], check=True,
+                           capture_output=True)
+        flash, busy = sweep.motion_stats(pulse), sweep.motion_stats(moving)
+
+        for name, got in (("pulse", flash), ("moving", busy)):
+            for key in ("motion_mean", "motion_jerk", "bright_sd", "bright_range"):
+                assert got.get(key) is not None, f"{name} is missing {key}: {got}"
+
+        assert flash["bright_sd"] > sweep.BRIGHT_MOVED, (
+            f"a clip that only changes brightness measured a steady exposure: {flash}")
+        assert busy["bright_sd"] < flash["bright_sd"], (
+            f"moving geometry moved the exposure more than a fade did: {busy} vs {flash}")
+        assert sweep.reading(flash).startswith("exposure"), (
+            f"a pure brightness fade did not read as exposure: {sweep.reading(flash)} "
+            f"from {flash}")
+        assert not sweep.reading(busy).startswith("exposure"), (
+            f"steady-exposure motion read as exposure: {sweep.reading(busy)} from {busy}")
+
+        # And the rule itself, on the numbers the real render produced: scene 13's two
+        # sweep cells, which differ only in whether the style suffix was appended.
+        poff = {"motion_jerk": 5.8174, "bright_sd": 12.697}
+        pon = {"motion_jerk": 1.3738, "bright_sd": 1.039}
+        assert sweep.reading(poff) == "exposure", sweep.reading(poff)
+        assert sweep.reading(pon) == "calm", sweep.reading(pon)
+        assert sweep.reading({"motion_jerk": 4.0, "bright_sd": 0.5}) == "morph suspect"
+        assert sweep.reading({"motion_jerk": None, "bright_sd": 1.0}) == "-"
 
 
 if __name__ == "__main__":

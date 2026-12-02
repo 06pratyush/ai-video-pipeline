@@ -28,8 +28,37 @@ MAX_CLIP_S = 5.0  # Wan2.2 TI2V-5B is trained for clips up to about this long
 # A character key becomes a filename (refs/<key>.png), so it may not become a path.
 KEY_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 
-ENGINES = ("none", "schnell", "kontext", "qwen")
+# Keyframe engines a story may ask for. "qwen" is deliberately absent: see the note in
+# app/backend/pipeline/image_client.py. An engine listed here must be renderable.
+ENGINES = ("none", "schnell", "kontext")
 TRANSITIONS = ("cut", "dissolve")
+
+# The camera moves a scene may name, and the words each one puts in the prompt.
+#
+# A scene's ``camera`` can still be any free text; naming one of these gets the same
+# phrase every time, which matters because one move described three different ways across
+# a film is three different instructions to the model.
+#
+# The keys are the nine moves ComfyUI's WanCameraEmbedding node offers. They are *words*
+# here rather than real trajectory conditioning: that node computes its trajectory at
+# Wan2.1's VAE stride and Wan2.2 TI2V-5B compresses twice as hard, so rendering through it
+# fails inside the node -- app/backend/pipeline/wan_client.py carries the exact error.
+# Keeping its vocabulary means stories need no rewriting the day a compatible checkpoint
+# is installed.
+#
+# "static" is here deliberately. Saying nothing about the camera does NOT give a still
+# camera -- the model invents a move. Only naming it does.
+CAMERA_MOVES: Mapping[str, str] = {
+    "static": "the camera does not move",
+    "pan_up": "the camera pans up",
+    "pan_down": "the camera pans down",
+    "pan_left": "the camera pans left",
+    "pan_right": "the camera pans right",
+    "push_in": "slow push in towards the subject",
+    "pull_out": "slow pull out away from the subject",
+    "orbit_left": "the camera orbits left around the subject",
+    "orbit_right": "the camera orbits right around the subject",
+}
 
 
 class SpecError(ValueError):
@@ -52,8 +81,7 @@ class SceneSpec:
     cast: tuple[str, ...] = ()
     keyframe_seed: int = 0
     clip_seed: int = 0
-    camera: str | None = None        # free text today; a real trajectory in a later PR
-    keyframe_end: str | None = None  # reserved for first-last-frame rendering
+    camera: str | None = None        # free text, or a key of CAMERA_MOVES
     continue_from_prev: bool = False
     transition: str = "dissolve"     # how the NEXT scene arrives: "cut" or "dissolve"
 
@@ -130,6 +158,68 @@ def fill(text: str, characters: Mapping[str, CharacterSpec]) -> str:
     return text
 
 
+_PLACEHOLDER = re.compile(r"\{([A-Za-z0-9_-]{1,40})\}")
+
+
+def uncast_mentions(scene: "SceneSpec",
+                    characters: Mapping[str, CharacterSpec]) -> tuple[tuple[str, ...],
+                                                                      tuple[str, ...]]:
+    """Declared characters a scene's own text refers to while its cast leaves them out.
+
+    Returns ``(named, implied)``. ``named`` is a ``{key}`` placeholder for a declared
+    character missing from the cast: unambiguous, because ``fill`` will paste that
+    character's full description into the prompt while no reference image is supplied, so
+    the model is told to draw them and shown nothing. ``implied`` is the character's key
+    appearing as a plain word, which is a guess -- a key like ``dove`` could turn up by
+    accident -- and so is reported more quietly.
+
+    A scene with no explicit cast takes its cast from its placeholders (see ``cast_of``),
+    so ``named`` can only be non-empty when someone wrote a cast by hand and left somebody
+    out of it. That is the mistake worth naming.
+
+    What this cannot catch: a scene that *describes* a declared character without using
+    its name. Scene 5 of the sample story says "an enormous half-built wooden boat" and
+    never writes "ark", and the model duly invented a boat with masts and sails against an
+    ark description that forbids both. Seeing that needs to read the sentence, not scan
+    it, so [GAP-16] is narrowed by this function and not closed.
+    """
+    text = " ".join(t for t in (scene.composition, scene.motion) if t)
+    cast = set(scene.cast)
+    named, seen = [], set()
+    for key in _PLACEHOLDER.findall(text):
+        if key in characters and key not in cast and key not in seen:
+            seen.add(key)
+            named.append(key)
+    implied = [k for k in characters
+               if k not in cast and k not in seen
+               and re.search(rf"\b{re.escape(k)}\b", text, re.IGNORECASE)]
+    return tuple(named), tuple(implied)
+
+
+def cast_warnings(spec: "RenderSpec") -> list[str]:
+    """One line per scene that talks about a character it has not cast.
+
+    Warnings, never errors. The render is still correct in the sense that it does what it
+    was told; it is the story that is inconsistent, and refusing to render it would be a
+    worse trade than saying so -- several stories in this repository would stop working.
+    """
+    out = []
+    for sc in spec.scenes:
+        named, implied = uncast_mentions(sc, spec.characters)
+        if named:
+            out.append(
+                f"scene {sc.index:02d} writes {', '.join('{' + k + '}' for k in named)} "
+                f"but its cast is {list(sc.cast)}: the prompt will carry that character's "
+                f"description with no reference image, so the model will invent one. Add "
+                f"{named[0]!r} to the scene's cast, or stop naming it.")
+        if implied:
+            out.append(
+                f"scene {sc.index:02d} mentions {', '.join(repr(k) for k in implied)} "
+                f"but its cast is {list(sc.cast)}; if that is the declared character, cast "
+                f"it so its reference sheet is used.")
+    return out
+
+
 def cast_of(scene: Mapping, characters: Mapping[str, CharacterSpec]) -> tuple[str, ...]:
     """The characters in a scene: its explicit ``cast``, else whoever it interpolates.
 
@@ -171,6 +261,26 @@ def keyframe_prompt(sc: SceneSpec, spec: RenderSpec, engine: str,
             f"Scene: {scene_text}. Cinematic frame, {spec.style}")
 
 
+def transition_xfades(spec: RenderSpec, xfade: float = XFADE_S) -> tuple[float, ...]:
+    """Dissolve length per boundary, ``0.0`` where the story asks for a cut.
+
+    A scene's ``transition`` says how the NEXT scene arrives, so the last scene's value is
+    never used: there is no boundary after it.
+    """
+    return tuple(0.0 if sc.transition == "cut" else float(xfade)
+                 for sc in spec.scenes[:-1])
+
+
+def clip_tail(sc: SceneSpec, xfade: float = XFADE_S) -> float:
+    """The overlap a scene's clip must supply for the next one to dissolve in. Cuts: none."""
+    return 0.0 if sc.transition == "cut" else float(xfade)
+
+
+def camera_phrase(sc: SceneSpec) -> str | None:
+    """What the prompt says about the camera: a named move's words, or the free text."""
+    return CAMERA_MOVES.get((sc.camera or "").strip().lower()) or sc.camera
+
+
 def clip_prompt(sc: SceneSpec, spec: RenderSpec, *, has_start_image: bool) -> str:
     """What Wan is told.
 
@@ -181,9 +291,10 @@ def clip_prompt(sc: SceneSpec, spec: RenderSpec, *, has_start_image: bool) -> st
     Without a keyframe it really is text-to-video, and the style belongs in the prompt.
     """
     motion = fill(sc.motion, spec.characters)
+    camera = camera_phrase(sc)
     if has_start_image:
-        return ", ".join(p for p in (motion, sc.camera) if p)
-    return ", ".join(p for p in (motion, sc.camera, spec.style) if p)
+        return ", ".join(p for p in (motion, camera) if p)
+    return ", ".join(p for p in (motion, camera, spec.style) if p)
 
 
 # --------------------------------------------------------------------------- story files
@@ -225,6 +336,15 @@ def story_to_spec(story: Mapping) -> RenderSpec:
             raise SpecError(f"scene {i} has no narration")
         if not sc.get("prompt") and not sc.get("motion"):
             raise SpecError(f"scene {i} has neither a prompt nor a motion description")
+        if "keyframe_end" in sc:
+            # Removed rather than ignored: a scene that asks for a closing still and
+            # silently does not get one is worse than one that refuses to load.
+            raise SpecError(
+                f"scene {i} sets keyframe_end, which is not supported. Rendering a clip "
+                f"between a first and a last frame needs ComfyUI's "
+                f"WanFirstLastFrameToVideo, and with Wan2.2 TI2V-5B that node returns a "
+                f"clip unrelated to either image instead of interpolating between them. "
+                f"Split the moment into two scenes instead.")
         transition = sc.get("transition", "dissolve")
         if transition not in TRANSITIONS:
             raise SpecError(f"scene {i} transition must be one of {', '.join(TRANSITIONS)}")
@@ -239,7 +359,6 @@ def story_to_spec(story: Mapping) -> RenderSpec:
             keyframe_seed=int(sc.get("keyframe_seed", 2000 + i)),
             clip_seed=int(sc.get("seed", 1000 + i)),
             camera=sc.get("camera"),
-            keyframe_end=sc.get("keyframe_end"),
             continue_from_prev=bool(sc.get("continue",
                                            story.get("continue_from_previous", False))),
             transition=transition,

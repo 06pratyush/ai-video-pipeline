@@ -1,13 +1,13 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useActiveProject } from '@/stores/projectStore'
 import { useQueueStore } from '@/stores/queueStore'
 import { useModelStore } from '@/stores/modelStore'
-import { api, RenderOpts } from '@/api/backend'
+import { api, ComputeBackend, RenderOpts } from '@/api/backend'
 
 export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () => void } = {}) {
   const project    = useActiveProject()
   const { skills } = useModelStore()
-  const { startGeneration, progress } = useQueueStore()
+  const { startGeneration, progress, warnings } = useQueueStore()
 
   const activeSkill = skills.find((s) => s.id === project?.skill_id) ?? null
 
@@ -17,7 +17,24 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
     music:        !!(activeSkill?.music_mood),
     interpolation: false,
     upscaling:    false,
+    consistency:  null,
+    compute:      'local',
   }))
+
+  // Where the GPU work runs. Local is always available; Remote exists only when the user
+  // has written app/config/remote.json, and when they have not we show it disabled with
+  // the backend's own reason rather than hiding it — "why can't I use my GPU box?" should
+  // be answerable from this panel.
+  const [backends, setBackends] = useState<ComputeBackend[] | null>(null)
+  useEffect(() => {
+    let live = true
+    api.generation.compute()
+      .then((r) => { if (live) setBackends(r.backends) })
+      .catch(() => { if (live) setBackends(null) })
+    return () => { live = false }
+  }, [])
+  const remote = backends?.find((b) => b.kind === 'remote')
+  const local  = backends?.find((b) => b.kind === 'local')
 
   if (!project) {
     return (
@@ -28,11 +45,16 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
   }
 
   const prog      = progress[project.id]
+  // Warnings outlive the stage that raised them: a cast problem is reported while the
+  // keyframes are drawn, but it is the finished film it explains, so it stays on screen
+  // after the run as well.
+  const warns     = warnings[project.id] || []
   const isRunning = project.status === 'running' || project.status === 'queued'
   const isDone    = project.status === 'done'
   const isError   = project.status === 'error'
 
-  const toggle = (key: keyof RenderOpts) =>
+  // Only the boolean options are toggles; `compute` and `consistency` are choices.
+  const toggle = (key: 'subtitles' | 'music' | 'interpolation' | 'upscaling') =>
     setOpts((o) => ({ ...o, [key]: !o[key] }))
 
   const handleSaveTemplate = async () => {
@@ -78,6 +100,23 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
         </div>
       )}
 
+      {warns.length > 0 && (
+        <div className="card border border-amber-500/40">
+          <p className="text-sm font-medium text-text-primary mb-1">
+            {warns.length === 1 ? 'A scene may be missing a character' : 'Some scenes may be missing characters'}
+          </p>
+          <ul className="list-disc pl-4 space-y-1">
+            {warns.map((w, i) => (
+              <li key={i} className="text-xs text-text-muted">{w.replace(/^\s*WARNING:\s*/, '')}</li>
+            ))}
+          </ul>
+          <p className="text-xs text-text-muted mt-2">
+            The render still finished. Cast the character on the Cast tab so its reference
+            sheet is used, and that scene will stop inventing one.
+          </p>
+        </div>
+      )}
+
       {/* Success */}
       {isDone && project.final_path && (
         <div className="card flex flex-col gap-3">
@@ -114,6 +153,41 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
             <span className="text-sm font-medium text-error">Generation failed</span>
           </div>
           <p className="text-xs text-text-muted">{prog?.message || 'Check the backend logs for details.'}</p>
+        </div>
+      )}
+
+      {/* Where the GPU work runs */}
+      {!isRunning && (
+        <div className="card">
+          <h3 className="text-xs font-medium text-text-secondary uppercase tracking-wider mb-3">
+            Where It Runs
+          </h3>
+          <div className="flex flex-col gap-2">
+            <ComputeChoice
+              label="This computer"
+              description={local?.url ? `ComfyUI on ${local.url}` : 'Your own GPU · nothing leaves this machine'}
+              badge="default"
+              selected={opts.compute === 'local'}
+              onSelect={() => setOpts((o) => ({ ...o, compute: 'local' }))}
+            />
+            <ComputeChoice
+              label={remote?.label ?? 'Remote ComfyUI'}
+              description={
+                remote?.available
+                  ? `${remote.url} · prompts and images leave this computer`
+                  : (remote?.reason ?? 'Checking…')
+              }
+              disabled={!remote?.available}
+              selected={opts.compute === 'remote'}
+              onSelect={() => setOpts((o) => ({ ...o, compute: 'remote' }))}
+            />
+          </div>
+          {!remote?.available && (
+            <p className="text-xs text-text-disabled mt-2">
+              To enable it, copy <code>app/config/remote.example.json</code> to{' '}
+              <code>remote.json</code>. An SSH local forward is the supported route.
+            </p>
+          )}
         </div>
       )}
 
@@ -209,6 +283,51 @@ export default function RenderPanel({ onOpenVersions }: { onOpenVersions?: () =>
         </div>
       )}
     </div>
+  )
+}
+
+function ComputeChoice({
+  label, description, badge, selected, disabled, onSelect,
+}: {
+  label: string
+  description: string
+  badge?: string
+  selected: boolean
+  disabled?: boolean
+  onSelect: () => void
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={selected}
+      aria-disabled={disabled ? 'true' : 'false'}
+      disabled={disabled}
+      onClick={onSelect}
+      className={`flex items-start gap-3 text-left p-2.5 rounded border transition-colors
+        ${selected
+          ? 'border-accent bg-accent/10'
+          : 'border-border-subtle hover:border-border-base'}
+        ${disabled ? 'opacity-50 cursor-not-allowed hover:border-border-subtle' : ''}`}
+    >
+      <span
+        className={`mt-0.5 w-3.5 h-3.5 rounded-full border shrink-0 flex items-center justify-center
+          ${selected ? 'border-accent' : 'border-border-base'}`}
+      >
+        {selected && <span className="w-1.5 h-1.5 rounded-full bg-accent" />}
+      </span>
+      <span className="flex-1 min-w-0">
+        <span className="flex items-center gap-1.5">
+          <span className="text-sm text-text-primary">{label}</span>
+          {badge && (
+            <span className="text-xs text-accent/70 border border-accent/30 px-1 rounded">
+              {badge}
+            </span>
+          )}
+        </span>
+        <span className="block text-xs text-text-muted mt-0.5 break-words">{description}</span>
+      </span>
+    </button>
   )
 }
 
