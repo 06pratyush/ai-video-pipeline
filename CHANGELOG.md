@@ -6,6 +6,38 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [2.2.0] — 2026-12-10
+
+A new interface, **Arctic Ice Glass**, and an installed app that can actually start its
+own engine. Before this release only a source checkout worked: the installers shipped the
+engine in a folder layout it could not run from.
+
+### Added
+- **Arctic Ice Glass**, in a light and a dark theme. It follows the system setting until
+  you choose, and remembers the choice. Fonts are bundled, so nothing is fetched online.
+- **A search palette** (`Ctrl K`) for jumping to any project, tab or tool.
+- **A pipeline tracker** showing which of the seven stages a render has reached.
+- A new logo, app icon and start-up screen.
+- `daemon.log`, so a start-up failure of the engine can be diagnosed.
+
+### Fixed
+- **Installed copies could not run.** The engine is now packaged in the layout it needs
+  and kept in a per-user folder, so upgrades and the portable build no longer discard
+  models, projects and settings.
+- The setup installer ran on every launch instead of only the first, and a half-finished
+  setup was mistaken for a complete one. A missing Python crashed the app; it now says so.
+- The Windows window had no minimise, maximise or close buttons.
+- "Save as template" did nothing in the installed app, and neither did naming a snapshot.
+- Unsaved script edits were lost on changing tab or project.
+- "Play" and "Show in folder" did nothing.
+- On Windows the Models window's "Available" list was always empty, and checking system
+  status took about nine seconds, which delayed every launch. It now takes about half a second.
+
+### Known limitations
+- First-run setup uses the Python on your system. Use 3.11: newer versions may not be able
+  to install every speech package.
+- The macOS and Linux builds are made automatically and have not been run by hand.
+
 ## [2.1.0] — 2026-12-02
 
 Quality, correctness and capability. The headline is not a feature: three of the things
