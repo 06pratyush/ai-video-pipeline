@@ -1,12 +1,7 @@
 import { useModelStore } from '@/stores/modelStore'
 import { Skill } from '@/api/backend'
 
-const PACING_COLOR: Record<string, string> = {
-  slow: 'text-info', medium: 'text-warning', fast: 'text-success',
-}
-const PACING_LABEL: Record<string, string> = {
-  slow: 'Slow', medium: 'Medium', fast: 'Fast',
-}
+const PACING_LABEL: Record<string, string> = { slow: 'Slow', medium: 'Medium', fast: 'Fast' }
 
 const VOICE_SHORT: Record<string, string> = {
   af_sarah: 'Sarah', af_bella: 'Bella', af_heart: 'Heart', af_nicole: 'Nicole',
@@ -19,7 +14,7 @@ export default function SkillPicker({
   const { skills } = useModelStore()
 
   return (
-    <div className="grid grid-cols-2 gap-2">
+    <div className="flex flex-col gap-1.5 max-h-[320px] overflow-y-auto -mr-2 pr-2">
       {skills.map((skill) => (
         <SkillCard
           key={skill.id}
@@ -35,33 +30,19 @@ export default function SkillPicker({
 function SkillCard({ skill, selected, onSelect }: {
   skill: Skill; selected: boolean; onSelect: () => void
 }) {
-  const voiceName = VOICE_SHORT[skill.voice] ?? skill.voice
-  const fxCount = skill.post_processing.length
+  const facts = [
+    PACING_LABEL[skill.scene_pacing] ?? skill.scene_pacing,
+    skill.aspect_ratio,
+    VOICE_SHORT[skill.voice] ?? skill.voice,
+    skill.subtitles && 'CC',
+  ].filter(Boolean)
 
   return (
-    <button
-      onClick={onSelect}
-      className={`text-left p-3 rounded-lg border transition-all duration-150
-        ${selected
-          ? 'border-accent bg-accent/10 ring-1 ring-accent/40'
-          : 'border-border-subtle bg-bg-raised hover:border-border-base hover:bg-bg-overlay'
-        }`}
-    >
-      <div className="text-sm font-medium text-text-primary mb-0.5">{skill.name}</div>
-      <div className="text-xs text-text-muted mb-2 leading-snug">{skill.description}</div>
-      <div className="flex items-center gap-2 flex-wrap">
-        <span className={`text-xs ${PACING_COLOR[skill.scene_pacing] ?? 'text-text-muted'}`}>
-          {PACING_LABEL[skill.scene_pacing] ?? skill.scene_pacing}
-        </span>
-        <span className="text-xs text-text-disabled">{skill.aspect_ratio}</span>
-        <span className="text-xs text-text-disabled">{voiceName}</span>
-        {fxCount > 0 && (
-          <span className="text-xs text-text-disabled">{fxCount} fx</span>
-        )}
-        {skill.subtitles && (
-          <span className="text-xs text-accent/60">CC</span>
-        )}
-      </div>
+    <button onClick={onSelect} aria-pressed={selected} title={skill.description}
+      className={`text-left px-3 py-2 rounded-lg border shrink-0 transition-colors
+        ${selected ? 'border-accent bg-accent-soft' : 'border-border-subtle hover:border-border-base hover:bg-bg-base'}`}>
+      <span className="block font-medium">{skill.name}</span>
+      <span className="block text-xs text-text-secondary truncate">{facts.join(' · ')}</span>
     </button>
   )
 }

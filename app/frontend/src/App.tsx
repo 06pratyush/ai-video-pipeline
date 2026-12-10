@@ -15,72 +15,66 @@ import BatchModal     from './components/BatchModal'
 import VersionHistory from './components/VersionHistory'
 import LongFormModal  from './components/LongFormModal'
 import UpdateBanner   from './components/UpdateBanner'
-import { useProjectStore } from './stores/projectStore'
+import TitleBar       from './components/TitleBar'
+import ProjectHeader, { Tab } from './components/ProjectHeader'
+import CommandPalette from './components/CommandPalette'
+import EmptyState     from './components/EmptyState'
+import { DialogHost } from './components/dialogs'
+import { useActiveProject, useProjectStore } from './stores/projectStore'
 import { useModelStore }   from './stores/modelStore'
-import { SystemStatus, VramStatus, api } from './api/backend'
+import { VramStatus, api } from './api/backend'
 
-type AppState = 'setup' | 'booting' | 'onboarding' | 'main'
-type Tab = 'script' | 'scenes' | 'cast' | 'render'
+type AppState = 'checking' | 'setup' | 'booting' | 'onboarding' | 'main'
+export type Tool = 'new' | 'models' | 'templates' | 'batch' | 'longform' | 'versions'
 
 const ONBOARDING_KEY = 'avs_skip_onboarding'
 
-// Electron API type (undefined in browser)
-interface ElectronAPI {
-  onSetupNeeded?: (cb: (needed: boolean) => void) => void
-  startSetup?: () => void
-  onSetupMessage?: (cb: (msg: unknown) => void) => (() => void) | undefined
-  openPath?: (path: string) => void
-  showInFolder?: (path: string) => void
-  platform?: string
-}
-
-function getElectronAPI(): ElectronAPI | undefined {
-  return (window as Window & typeof globalThis & { electronAPI?: ElectronAPI }).electronAPI
-}
+// ?setup=1 forces the setup screen, for previewing it in a browser.
+const FORCE_SETUP = new URLSearchParams(window.location.search).get('setup') === '1'
 
 export default function App() {
-  const [appState,     setAppState]     = useState<AppState>(() => {
-    // ?setup=1 in URL forces setup screen (dev preview)
-    if (new URLSearchParams(window.location.search).get('setup') === '1') return 'setup'
-    // In browser (no Electron), skip straight to booting
-    const api = getElectronAPI()
-    return api ? 'setup' : 'booting'
-  })
-  const [tab,             setTab]             = useState<Tab>('script')
-  const [showNewModal,    setShowNewModal]    = useState(false)
-  const [showModelBrowser, setShowModelBrowser]       = useState(false)
-  const [showTemplateBrowser, setShowTemplateBrowser] = useState(false)
-  const [showBatchModal, setShowBatchModal]           = useState(false)
-  const [showVersionHistory, setShowVersionHistory]   = useState(false)
-  const [showLongForm, setShowLongForm]               = useState(false)
-  const [vram,            setVram]            = useState<VramStatus | null>(null)
-  const { fetchProjects } = useProjectStore()
-  const { systemStatus }  = useModelStore()
+  const [appState, setAppState] = useState<AppState>(() =>
+    FORCE_SETUP ? 'setup' : window.electronAPI ? 'checking' : 'booting')
+  const [tab,     setTab]     = useState<Tab>('script')
+  const [tool,    setTool]    = useState<Tool | null>(null)
+  const [palette, setPalette] = useState(false)
+  const [vram,    setVram]    = useState<VramStatus | null>(null)
+  const { fetchProjects, projects, loading, error } = useProjectStore()
+  const project = useActiveProject()
+  const { systemStatus, fetchStatus } = useModelStore()
 
-  // Poll VRAM every 15s when main app is visible
+  // Poll VRAM and service health while the main app is visible
   useEffect(() => {
-    const tick = () => api.system.vram().then(setVram).catch(() => {})
+    if (appState !== 'main') return
+    const tick = () => {
+      api.system.vram().then(setVram).catch(() => {})
+      fetchStatus()
+    }
     tick()
     const id = setInterval(tick, 15_000)
     return () => clearInterval(id)
-  }, [])
+  }, [appState, fetchStatus])
 
-  // Listen for Electron's setup:needed signal
+  // Asked, not waited for. This used to start on the setup screen and wait to be told
+  // otherwise, and mounting that screen starts the installer, so every launch ran it.
   useEffect(() => {
-    // ?setup=1 keeps setup state even in browser
-    if (new URLSearchParams(window.location.search).get('setup') === '1') return
-    const api = getElectronAPI()
-    if (!api?.onSetupNeeded) {
-      // Browser: go straight to boot
-      setAppState('booting')
-      return
-    }
-    api.onSetupNeeded((needed) => {
-      setAppState(needed ? 'setup' : 'booting')
-    })
-  }, [])
+    if (appState !== 'checking') return
+    window.electronAPI!.isSetupNeeded()
+      .then((needed) => setAppState(needed ? 'setup' : 'booting'))
+      .catch(() => setAppState('booting'))
+  }, [appState])
 
-  const handleSetupComplete = () => setAppState('booting')
+  useEffect(() => {
+    if (appState !== 'main') return
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        setPalette((v) => !v)
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [appState])
 
   const handleBootReady = () => {
     fetchProjects()
@@ -93,97 +87,57 @@ export default function App() {
     setAppState('main')
   }
 
-  if (appState === 'setup')      return <SetupScreen onComplete={handleSetupComplete} />
+  if (appState === 'checking')   return <div className="h-full drag-region" />
+  if (appState === 'setup')      return <SetupScreen onComplete={() => setAppState('booting')} />
   if (appState === 'booting')    return <BootScreen onReady={handleBootReady} />
   if (appState === 'onboarding') return <OnboardingCard onDismiss={handleOnboardingDismiss} />
 
+  const close = () => setTool(null)
+
   return (
-    <div className="flex flex-col h-full bg-bg-base text-text-primary">
-      <TitleBar systemStatus={systemStatus} vram={vram} />
+    <div className="flex flex-col h-full">
+      <TitleBar systemStatus={systemStatus} vram={vram} onSearch={() => setPalette(true)} />
       <UpdateBanner />
 
       <div className="flex flex-1 min-h-0">
-        <ProjectLibrary
-          onNewProject={() => setShowNewModal(true)}
-          onOpenModels={() => setShowModelBrowser(true)}
-          onOpenTemplates={() => setShowTemplateBrowser(true)}
-          onOpenBatch={() => setShowBatchModal(true)}
-          onOpenLongForm={() => setShowLongForm(true)}
-        />
+        <ProjectLibrary onOpen={setTool} systemStatus={systemStatus} />
 
-        <main className="flex-1 flex flex-col min-w-0">
-          <div className="flex items-center gap-1 px-4 pt-3 pb-0 border-b border-border-subtle shrink-0">
-            {(['script', 'scenes', 'cast', 'render'] as Tab[]).map((t) => (
-              <TabButton key={t} label={t} active={tab === t} onClick={() => setTab(t)} />
-            ))}
-          </div>
-
-          <div className="flex-1 min-h-0">
-            {tab === 'script' && <ScriptEditor />}
-            {tab === 'scenes' && <ScenesGrid />}
-            {tab === 'cast' && <CharactersPanel />}
-            {tab === 'render' && (
-              <RenderPanel
-                onOpenVersions={() => setShowVersionHistory(true)}
-              />
-            )}
-          </div>
+        <main className="flex-1 flex flex-col min-w-0 relative isolate">
+          <div aria-hidden="true" className="absolute inset-0 -z-10" style={{ background: 'var(--ambient)' }} />
+          {project ? (
+            <>
+              <ProjectHeader tab={tab} onTab={setTab} onOpenVersions={() => setTool('versions')} />
+              <div className="flex-1 min-h-0">
+                {/* Keyed, so leaving a project unmounts its editor, which saves what was typed. */}
+                {tab === 'script' && <ScriptEditor key={project.id} />}
+                {tab === 'scenes' && <ScenesGrid />}
+                {tab === 'cast'   && <CharactersPanel />}
+                {tab === 'render' && <RenderPanel key={project.id} />}
+              </div>
+            </>
+          ) : error ? (
+            <EmptyState icon="alert" title="Your projects could not be loaded" body={error}
+              action="Try again" onAction={fetchProjects} />
+          ) : projects.length > 0 || loading ? (
+            <EmptyState icon="scenes" title="Pick a project"
+              body="Choose one on the left, or press Ctrl K to search." />
+          ) : (
+            <EmptyState icon="ai" title="Make your first video"
+              body="Start a project, paste a script, and the models on this computer do the rest."
+              action="New project" onAction={() => setTool('new')} />
+          )}
+          <GenerationQueue />
         </main>
       </div>
 
-      <GenerationQueue />
-      {showNewModal        && <NewProjectModal onClose={() => setShowNewModal(false)} />}
-      {showModelBrowser    && <ModelBrowser    onClose={() => setShowModelBrowser(false)} />}
-      {showTemplateBrowser && <TemplateBrowser onClose={() => setShowTemplateBrowser(false)} />}
-      {showBatchModal      && <BatchModal      onClose={() => setShowBatchModal(false)} />}
-      {showVersionHistory  && <VersionHistory  onClose={() => setShowVersionHistory(false)} />}
-      {showLongForm        && <LongFormModal   onClose={() => setShowLongForm(false)} />}
+      {palette && <CommandPalette onClose={() => setPalette(false)} onTool={setTool} onTab={setTab} />}
+      {tool === 'new'       && <NewProjectModal onClose={close} />}
+      {tool === 'models'    && <ModelBrowser    onClose={close} />}
+      {tool === 'templates' && <TemplateBrowser onClose={close} />}
+      {tool === 'batch'     && <BatchModal      onClose={close} />}
+      {tool === 'versions'  && <VersionHistory  onClose={close} />}
+      {tool === 'longform'  && <LongFormModal   onClose={close} />}
+      <DialogHost />
     </div>
-  )
-}
-
-function TitleBar({ systemStatus, vram }: { systemStatus: SystemStatus | null; vram: VramStatus | null }) {
-  const hw  = systemStatus?.hardware
-  const svc = systemStatus?.services
-  const freePct = vram ? Math.round((vram.free_mb / vram.total_mb) * 100) : null
-
-  return (
-    <div className="drag-region h-10 flex items-center justify-between px-4 border-b border-border-subtle bg-bg-surface shrink-0">
-      <span className="text-sm font-semibold text-text-primary no-drag">AI Video Studio</span>
-      <div className="no-drag flex items-center gap-3 text-xs text-text-muted">
-        {vram && vram.total_mb > 0 && (
-          <div className="flex items-center gap-1.5">
-            <div className="w-16 h-1.5 bg-bg-muted rounded-full overflow-hidden">
-              <div
-                className="h-full rounded-full transition-all"
-                style={{
-                  width: `${vram.pct_used}%`,
-                  backgroundColor: vram.pct_used > 85 ? 'var(--color-error)' : 'var(--color-accent)',
-                }}
-              />
-            </div>
-            <span className="tabular-nums">{freePct}% free</span>
-          </div>
-        )}
-        <div className="flex items-center gap-1.5">
-          <span className={`w-1.5 h-1.5 rounded-full ${svc?.ollama.running ? 'bg-success' : 'bg-warning'}`} />
-          <span>{hw ? `${hw.gpu_name.split(' ').slice(-2).join(' ')} · ${hw.vram_total_gb}GB` : 'System'}</span>
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function TabButton({ label, active, onClick }: { label: string; active: boolean; onClick: () => void }) {
-  return (
-    <button
-      onClick={onClick}
-      className={`px-4 py-2 text-sm capitalize transition-colors border-b-2
-        ${active
-          ? 'border-accent text-text-primary font-medium'
-          : 'border-transparent text-text-muted hover:text-text-secondary'}`}
-    >
-      {label}
-    </button>
   )
 }
