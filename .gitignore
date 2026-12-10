@@ -26,6 +26,11 @@ wan_workflow_api.json
 # Environment variables
 .env
 
+# Opt-in remote compute. This file is how someone says "send my prompts and images to
+# another machine"; it must never arrive with a checkout, and remote.example.json is the
+# tracked documentation for it.
+app/config/remote.json
+
 # Node
 app/frontend/node_modules/
 app/frontend/dist/
@@ -36,9 +41,10 @@ app/frontend/release/
 # VS Code settings
 .vscode/
 
-# Development-only documentation (kept locally for maintainers, not published)
+# Development-only documentation (kept locally for maintainers, not published).
+# CHANGELOG.md is deliberately NOT in this list: it is published, because a user
+# reading a release needs to know what changed and what was removed.
 AI_VIDEO_STUDIO_ROADMAP.md
-CHANGELOG.md
 docs/
 app/frontend/build/README.md
 memory/

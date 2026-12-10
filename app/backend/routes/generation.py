@@ -65,12 +65,21 @@ async def progress_ws(websocket: WebSocket, project_id: str):
 
 
 class RenderOpts(BaseModel):
+    """The render options both /generation and /batch accept.
+
+    One model, imported by both. They used to be two, and had drifted: batch defaulted
+    `interpolation` to False where this one defaults it to True, and batch had no
+    `consistency` at all, so a batched render could not ask for reference keyframes.
+    """
     subtitles: bool = False
     music: bool = False
     interpolation: bool = True   # v2: RIFE 48 fps on the GPU is on unless switched off
     upscaling: bool = False      # Real-ESRGAN x2 adds ~7 min per clip on an 8 GB laptop GPU
     # v2 keyframes: None = schnell when installed; "kontext" is non-commercial (FLUX.1 dev licence)
     consistency: Optional[Literal["none", "schnell", "kontext"]] = None
+    # v2.1: where the GPU work runs. "remote" needs app/config/remote.json and is refused
+    # outright when that is absent, rather than quietly running here (see /generation/compute).
+    compute: Literal["local", "remote"] = "local"
 
 
 class GenerateRequest(BaseModel):
@@ -86,10 +95,29 @@ def start_generation(req: GenerateRequest, db: Session = Depends(get_db)):
     if project.status == "running":
         raise HTTPException(status_code=409, detail="Project is already generating")
     opts_dict = req.render_opts.model_dump() if req.render_opts else {}
+    # Fail here, not forty minutes into a render: a queued job that cannot reach its
+    # backend is a job that will sit in the queue and then error.
+    if opts_dict.get("compute", "local") != "local":
+        from app.backend.services import compute_backend
+        try:
+            compute_backend.resolve(opts_dict["compute"])
+        except compute_backend.BackendError as e:
+            raise HTTPException(status_code=400, detail=str(e))
     queue_id = generation_queue.enqueue(req.project_id, opts_dict)
     project.status = "queued"
     db.commit()
     return {"queued": True, "queue_item_id": queue_id}
+
+
+@router.get("/compute")
+def compute_backends():
+    """Which compute backends exist, and for an unavailable one, exactly why.
+
+    The UI shows Remote as a disabled choice with this reason attached rather than hiding
+    it, so "why can I not use my own GPU box" is answerable without reading the source.
+    """
+    from app.backend.services import compute_backend
+    return compute_backend.status()
 
 
 @router.post("/cancel/{queue_item_id}")
