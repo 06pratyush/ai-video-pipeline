@@ -5,7 +5,7 @@ Ensures only one heavy model lives in VRAM at a time on memory-constrained GPUs.
 import requests
 from typing import Optional
 
-OLLAMA_URL = "http://localhost:11434"
+OLLAMA_URL = "http://127.0.0.1:11434"
 
 # VRAM requirements in MB for known models
 MODEL_VRAM_MB: dict[str, int] = {
