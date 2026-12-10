@@ -38,7 +38,7 @@ def refresh_registry():
 @router.get("/catalog")
 def get_catalog():
     if CATALOG_PATH.exists():
-        return json.loads(CATALOG_PATH.read_text())
+        return json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
     return {"version": "unknown", "models": []}
 
 
@@ -46,7 +46,7 @@ def get_catalog():
 def install_ollama_model(model_id: str):
     """Trigger an ollama pull for a catalog model. Returns immediately — pull runs in background."""
     import subprocess, threading
-    catalog_data = json.loads(CATALOG_PATH.read_text()) if CATALOG_PATH.exists() else {}
+    catalog_data = json.loads(CATALOG_PATH.read_text(encoding="utf-8")) if CATALOG_PATH.exists() else {}
     entry = next((m for m in catalog_data.get("models", []) if m["id"] == model_id), None)
     if not entry or entry.get("install_method") != "ollama":
         from fastapi import HTTPException

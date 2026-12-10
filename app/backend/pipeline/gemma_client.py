@@ -3,7 +3,7 @@ import json
 import requests
 from typing import Optional
 
-OLLAMA_URL = "http://localhost:11434"
+OLLAMA_URL = "http://127.0.0.1:11434"
 
 FALLBACK_STYLE = ("cinematic film still, soft natural lighting, slow camera movement, "
                   "rich detail, high quality animation")
