@@ -1,26 +1,17 @@
-import { app, BrowserWindow, shell, ipcMain } from 'electron'
-import { join, resolve } from 'path'
+import { app, BrowserWindow, dialog, shell, ipcMain } from 'electron'
+import { delimiter, join, resolve } from 'path'
 import { spawn, ChildProcess } from 'child_process'
-import { existsSync } from 'fs'
-import { platform } from 'os'
+import { closeSync, openSync } from 'fs'
+import { engineRoot, isDev, needsSetup, syncEngine, venvPython } from './root'
 
-const isDev = process.env.NODE_ENV === 'development'
 let win: BrowserWindow | null = null
 let daemonProcess: ChildProcess | null = null
 let bootstrapProcess: ChildProcess | null = null
 
-// ── Setup detection ────────────────────────────────────────────────────────────
-function needsSetup(): boolean {
-  const root = isDev
-    ? resolve(__dirname, '../../..')
-    : resolve(process.resourcesPath)
-
-  const venvPython = platform() === 'win32'
-    ? join(root, 'app', 'runtime', 'python', 'Scripts', 'python.exe')
-    : join(root, 'app', 'runtime', 'python', 'bin', 'python')
-
-  return !existsSync(venvPython)
-}
+// Matches --text-1 in src/index.css. The bar itself is drawn by the page, behind the buttons.
+const CAPTION_SYMBOLS = { light: '#172B42', dark: '#F2F7FC' }
+const overlay = (theme: 'light' | 'dark') =>
+  ({ color: '#00000000', symbolColor: CAPTION_SYMBOLS[theme], height: 47 })
 
 // ── Window ─────────────────────────────────────────────────────────────────────
 function createWindow(setupMode = false) {
@@ -29,9 +20,12 @@ function createWindow(setupMode = false) {
     height: setupMode ? 560 : 900,
     minWidth:  setupMode ? 720 : 1024,
     minHeight: setupMode ? 480 : 700,
-    backgroundColor: '#0a0a0b',
-    titleBarStyle: 'hiddenInset',
-    frame: process.platform !== 'win32',
+    backgroundColor: '#101722',
+    // The page draws its own 48 px title bar. Windows keeps real caption buttons over it
+    // (a frameless window had none at all); macOS keeps its traffic lights; Linux keeps
+    // the window manager's own frame.
+    ...(process.platform === 'win32'  ? { titleBarStyle: 'hidden' as const, titleBarOverlay: overlay('dark') } : {}),
+    ...(process.platform === 'darwin' ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 20, y: 17 } } : {}),
     resizable: true,
     webPreferences: {
       preload: join(__dirname, 'preload.js'),
@@ -43,40 +37,37 @@ function createWindow(setupMode = false) {
 
   if (isDev) {
     win.loadURL('http://localhost:5173')
-    // Only open DevTools in dev when not in setup mode
-    // win.webContents.openDevTools({ mode: 'detach' })
   } else {
     win.loadFile(join(__dirname, '../dist/index.html'))
   }
 
   win.once('ready-to-show', () => win?.show())
   win.webContents.setWindowOpenHandler(({ url }) => {
-    shell.openExternal(url)
+    if (/^https?:/.test(url)) shell.openExternal(url)
     return { action: 'deny' }
   })
 }
 
+ipcMain.on('window:theme', (e, theme: unknown) => {
+  if (process.platform !== 'win32') return
+  BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay(overlay(theme === 'light' ? 'light' : 'dark'))
+})
+
 // ── Bootstrap IPC ─────────────────────────────────────────────────────────────
 function startBootstrap() {
-  const root = isDev
-    ? resolve(__dirname, '../../..')
-    : resolve(process.resourcesPath)
+  const root = engineRoot()
+  const send = (msg: unknown) => win?.webContents.send('setup:message', msg)
 
-  const bootstrapScript = join(root, 'installer', 'bootstrap.py')
-  const python = process.platform === 'win32'
-    ? 'python'
-    : 'python3'
+  const child = spawn(process.platform === 'win32' ? 'python' : 'python3',
+    [join(root, 'installer', 'bootstrap.py')],
+    { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
+  bootstrapProcess = child
 
-  bootstrapProcess = spawn(python, [bootstrapScript], {
-    cwd: root,
-    stdio: ['ignore', 'pipe', 'pipe'],
-  })
-
-  bootstrapProcess.stdout?.setEncoding('utf8')
-  bootstrapProcess.stderr?.setEncoding('utf8')
+  child.stdout.setEncoding('utf8')
+  child.stderr.setEncoding('utf8')
 
   let buffer = ''
-  bootstrapProcess.stdout?.on('data', (chunk: string) => {
+  child.stdout.on('data', (chunk: string) => {
     buffer += chunk
     const lines = buffer.split('\n')
     buffer = lines.pop() ?? ''
@@ -85,56 +76,63 @@ function startBootstrap() {
       if (!trimmed) continue
       try {
         const msg = JSON.parse(trimmed)
-        win?.webContents.send('setup:message', msg)
+        send(msg)
         // When complete, resize window and start daemon
         if (msg.step === 'complete') {
-          win?.setSize(1400, 900)
           win?.setMinimumSize(1024, 700)
+          win?.setSize(1400, 900)
+          win?.center()
           startDaemon()
         }
       } catch {
         // Not JSON — send as log line
-        win?.webContents.send('setup:message', { step: 'log', message: trimmed })
+        send({ step: 'log', message: trimmed })
       }
     }
   })
 
-  bootstrapProcess.stderr?.on('data', (chunk: string) => {
+  child.stderr.on('data', (chunk: string) => {
     for (const line of chunk.split('\n').filter(Boolean)) {
-      win?.webContents.send('setup:message', { step: 'log', message: `[stderr] ${line}` })
+      send({ step: 'log', message: `[stderr] ${line}` })
     }
   })
 
-  bootstrapProcess.on('exit', (code) => {
-    if (code !== 0) {
-      win?.webContents.send('setup:message', {
-        step: 'fatal',
-        message: `Bootstrap exited with code ${code}`,
-      })
-    }
+  // Raised when there is no Python to run. Unhandled, it takes the whole app down.
+  child.on('error', () => send({
+    step: 'fatal',
+    message: 'Python was not found. Install Python 3.11 from python.org, tick "Add Python to PATH", then try again.',
+  }))
+
+  child.on('exit', (code) => {
+    if (code) send({ step: 'fatal', message: `Setup stopped (exit code ${code}). The installation log has the details.` })
   })
 }
 
-ipcMain.handle('setup:start', () => {
-  startBootstrap()
-})
+ipcMain.handle('setup:needed', () => needsSetup())
+ipcMain.handle('setup:start', () => startBootstrap())
 
 // ── Daemon ────────────────────────────────────────────────────────────────────
-async function startDaemon() {
-  if (isDev) return  // dev: assume backend already running via start.bat
+function startDaemon() {
+  if (isDev || daemonProcess || needsSetup()) return  // dev: started by start.bat
 
-  const root = process.resourcesPath
-  const pythonBin = process.platform === 'win32'
-    ? join(root, 'app', 'runtime', 'python', 'Scripts', 'python.exe')
-    : join(root, 'app', 'runtime', 'python', 'bin', 'python')
-
-  if (!existsSync(pythonBin)) return
-
-  daemonProcess = spawn(
-    pythonBin,
+  const root = engineRoot()
+  // Kept, because "the engine did not answer" is otherwise impossible to diagnose.
+  const log = openSync(join(root, 'daemon.log'), 'w')
+  const child = spawn(
+    venvPython(),
     ['-m', 'uvicorn', 'app.backend.main:app', '--host', '127.0.0.1', '--port', '7860'],
-    { cwd: root, stdio: 'ignore' }
+    {
+      cwd: root,
+      stdio: ['ignore', log, log],
+      windowsHide: true,
+      // Setup puts FFmpeg here when the system has none.
+      env: { ...process.env, PATH: `${process.env.PATH ?? ''}${delimiter}${join(root, 'app', 'runtime', 'ffmpeg')}` },
+    }
   )
+  closeSync(log)
+  daemonProcess = child
+  child.on('error', () => { daemonProcess = null })
+  child.on('exit', () => { if (daemonProcess === child) daemonProcess = null })
 }
 
 function stopDaemon() {
@@ -145,20 +143,20 @@ function stopDaemon() {
 }
 
 // ── App lifecycle ─────────────────────────────────────────────────────────────
-app.whenReady().then(async () => {
-  const setupMode = needsSetup()
-  createWindow(setupMode)
-
-  // Tell renderer whether setup is needed
-  win?.webContents.once('did-finish-load', () => {
-    win?.webContents.send('setup:needed', setupMode)
-    if (!setupMode && !isDev) {
-      startDaemon()
-    }
-  })
+app.whenReady().then(() => {
+  try {
+    syncEngine()
+  } catch (e) {
+    dialog.showErrorBox('AI Video Studio could not prepare its files', `${engineRoot()}\n\n${e}`)
+  }
+  createWindow(!isDev && needsSetup())
+  startDaemon()
 
   app.on('activate', () => {
-    if (BrowserWindow.getAllWindows().length === 0) createWindow()
+    if (BrowserWindow.getAllWindows().length === 0) {
+      createWindow()
+      startDaemon()
+    }
   })
 })
 
@@ -170,5 +168,6 @@ app.on('window-all-closed', () => {
 app.on('before-quit', stopDaemon)
 
 // ── Shell IPC ──────────────────────────────────────────────────────────────────
-ipcMain.handle('shell:open-path',      (_e, path: string) => shell.openPath(path))
-ipcMain.handle('shell:show-in-folder', (_e, path: string) => shell.showItemInFolder(path))
+// The engine reports paths relative to its own folder; the shell only takes absolute ones.
+ipcMain.handle('shell:open-path',      (_e, path: string) => shell.openPath(resolve(engineRoot(), path)))
+ipcMain.handle('shell:show-in-folder', (_e, path: string) => shell.showItemInFolder(resolve(engineRoot(), path)))

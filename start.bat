@@ -74,6 +74,7 @@ SET "FRONTEND=%ROOT%\app\frontend"
 
 :: Production: packaged Electron
 IF EXIST "%FRONTEND%\release\win-unpacked\AI Video Studio.exe" (
+    SET "AIVS_ROOT=%ROOT%"
     START "" "%FRONTEND%\release\win-unpacked\AI Video Studio.exe"
     goto :end
 )
