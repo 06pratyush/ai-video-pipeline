@@ -4,7 +4,7 @@
 
 <br>
 
-<img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.0.1-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.0.1" />
+<img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.1.0-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.1.0" />
 
 # AI Video Studio
 
@@ -73,6 +73,11 @@ assembles the result.
 **Version 2.0 is the next major version of AI Video Studio, after [v1.0.0](https://github.com/06pratyush/ai-video-pipeline/releases/tag/v1.0.0).**
 v1 described the pipeline; v2 is the version that renders a finished, consistent, smooth video on an
 8 GB laptop GPU. Everything below was built and verified on an RTX 4060 Laptop (8 GB VRAM, 16 GB RAM).
+
+The current release is **[v2.1.0](https://github.com/06pratyush/ai-video-pipeline/releases/latest)**, which adds a Cast tab, named
+camera moves, opt-in remote rendering and a settings sweep that measures instead of guessing — and
+removes three things it built and found not to work with the installed model. [CHANGELOG.md](CHANGELOG.md)
+has the full list; [Future work](#future-work) says what is still open and why.
 
 | | v1.0.0 | v2.0 |
 |---|---|---|
@@ -261,22 +266,22 @@ film on an RTX 4060 Laptop.
 ### Windows
 NSIS installer or portable .exe
 ```
-AI-Video-Studio-2.0.1-x64.exe
-AI-Video-Studio-2.0.1-x64-portable.exe
+AI-Video-Studio-2.1.0-x64.exe
+AI-Video-Studio-2.1.0-x64-portable.exe
 ```
 
 ### Linux
 AppImage (universal) or .deb
 ```
-AI-Video-Studio-2.0.1-x86_64.AppImage
-AI-Video-Studio-2.0.1-amd64.deb
+AI-Video-Studio-2.1.0-x86_64.AppImage
+AI-Video-Studio-2.1.0-amd64.deb
 ```
 
 ### macOS
 DMG for Apple Silicon or Intel
 ```
-AI-Video-Studio-2.0.1-arm64.dmg
-AI-Video-Studio-2.0.1-x64.dmg
+AI-Video-Studio-2.1.0-arm64.dmg
+AI-Video-Studio-2.1.0-x64.dmg
 ```
 
 </td>
@@ -546,11 +551,16 @@ Open an issue on GitHub if you hit a symptom not covered above — include OS, G
 
 ## Future work
 
-v2 renders a finished film on an 8 GB laptop GPU. What it does not yet have is *range*: one
-keyframe engine, one video model, seven Skills, and one look per Skill. The four areas below are
-where the project is deliberately unfinished, and where a contribution has the most leverage.
-Every limitation named here is a real, reproduced one — the ones marked `GAP-nn` are tracked in
-[CONTEXT.md](CONTEXT.md), this project's engineering log.
+v2.1 renders a finished film on an 8 GB laptop GPU and measures its own settings instead of
+guessing at them. What it still does not have is *range*: one keyframe engine, one video model,
+seven Skills, one look per Skill. The four areas below are where the project is deliberately
+unfinished, and where a contribution has the most leverage.
+
+Every limitation named here is real and reproduced. The `GAP-nn` references are defined in
+[CONTEXT.md](CONTEXT.md), this project's engineering log; [CHANGELOG.md](CHANGELOG.md) records what
+each release closed. Note the bottom of *Video generation*: two things this section used to ask for
+were built in v2.1, rendered, and removed, because knowing a path is shut is worth as much as
+knowing one is open.
 
 ### Skills for AI
 
@@ -561,10 +571,11 @@ one area that needs no Python at all.
 | Wanted | Why it is open |
 |---|---|
 | **More Skills** | Interview, podcast-to-video, audiobook chapter, recipe, sports recap, lecture, devlog. One JSON file each — copy the nearest and change it |
-| **Skills that hold a cast** | The v2 story format already renders a two-hander, with a per-scene `voice` and silent beats that keep their slot on the timeline. The Skill layer cannot express any of it, so dialogue is reachable only by hand-writing a story file |
+| **Skills that hold a cast** | v2.1 gave the *app* a Cast tab for declaring recurring characters and who appears in each shot. The *Skill* layer still cannot carry one, nor the per-scene `voice` and silent beats a two-hander needs, so dialogue remains reachable only by hand-writing a story file |
 | **Installable Skill packs** | A folder or URL of Skills, validated against a published schema at load, so a look can be shared without a pull request |
 | **Captions per Skill** | Font, size, position and highlight colour live in the story file today, not in the Skill |
 | **Model-aware prompt templates** | The same template is sent to FLUX schnell and FLUX Kontext, which want different wording — see *Image generation* below |
+| **Noticing an uncast character by meaning** | `GAP-16`. v2.1 warns when a scene's text names a declared character its cast omits, which catches `{key}` placeholders and plain-word keys. It cannot catch the case that opened the gap: a scene reading "an enormous half-built wooden boat" never writes `ark`, so nothing mechanical knows the ark is in shot. That needs reading the sentence, not scanning it |
 
 ### Styles and looks
 
@@ -574,8 +585,8 @@ Everything between the rendered clip and the finished file: grade, grain, framin
 |---|---|
 | **Grades as data** | The grade is FFmpeg `curves` + `eq` written into the merger. Moving presets into files, and supporting a 3D LUT (`lut3d`, a `.cube` file), makes a look a shareable asset rather than a code change |
 | **Film emulation** | Grain, halation, bloom, vignette, gate weave — each a small, independently testable filter stage |
-| **Caption placement per scene** | `GAP-08`. Caption height is one story-level constant, so a piece that cuts between wide shots and tight close-ups has a single compromise position; at the height that suited a reference short, the band crossed an actor's eyes in every close-up. Deriving it from where the face is would close this |
-| **A compositing stage** | There is none, and this is the largest missing capability in the edit path. A 5B video model does not render designed overlays, so lower thirds, titles, callouts, logos and end cards cannot be produced at all today |
+| **Caption placement per scene** | Caption height is one story-level constant, so a piece cutting between wide shots and tight close-ups has a single compromise position; at the height that suited a reference short, the band crossed an actor's eyes in every close-up. Deriving it from where the face is would close this |
+| **A compositing stage** | There is none, and this is the largest missing capability in the edit path. A 5B video model does not render designed overlays, so lower thirds, titles, callouts, logos and end cards cannot be produced at all today. v2.1 writes an `edit.otio` beside every film, which is the obvious place for such a stage to read from |
 
 ### Image generation
 
@@ -585,9 +596,10 @@ This stage decides whether a character is still the same person in scene 20.
 | Wanted | Why it is open |
 |---|---|
 | **Shot-aware prompt building** | Kontext defends the reference sheet's *framing* as well as its identity. Eight scenes of the sample dialogue short came back at the character sheet's distance and only moved after a hand-written per-scene `keyframe` prompt naming the shot. A builder that knows the shot size removes that manual step |
+| **Size on a shared character sheet** | `GAP-15`. `stitch_horizontal` gives each character an equal panel and the prompt asks to keep each "exactly as shown", so relative size is encoded and Kontext honours it: a person and a 200-cubit boat arrive the same size. The ark reads as a vessel in the three scenes drawn alone, and as a model boat at Noah's shoulder in the two where it shares a sheet. Sound for two people, wrong for a character and a structure |
 | **Text that survives diffusion** | Long numerals lose digits: a `$165.00` price sticker came back as `$16.00` on one of five seeds tried. The current fix is a pinned seed per insert. Rendering small text in post, or routing text inserts to a model that handles glyphs, would be a real fix |
 | **Props, not just characters** | Reference conditioning covers the cast; a prop drifts. A wine bottle alternated between white and red across four consecutive shots until its colour was pinned by hand in every prompt |
-| **More engines** | SDXL, SD3.5, Qwen-Image behind the same ComfyUI client — and above all a **fully commercial-licensed consistency path**, because the best one today, FLUX.1 Kontext dev, is non-commercial and the app has to flag it |
+| **The next engine** | `GAP-12`. Qwen-Image-Edit is the natural one — three native references, Apache-2.0, so no non-commercial flag — but it wants roughly 18 GB of weights plus a Qwen2.5-VL-7B text encoder and cannot run on the 8 GB development machine. v2.1's remote backend makes a big enough card reachable; no host was available to prove it. `app/backend/pipeline/image_client.py` records exactly what adding it requires |
 | **Keep the model resident** | Keyframes are the slowest stage on a 16 GB machine because of RAM, not the GPU: ComfyUI cannot cache FLUX and T5 between prompts and reloads them every time |
 
 ### Video generation
@@ -596,12 +608,26 @@ Animating each keyframe — Wan2.2 TI2V-5B, 4-bit GGUF, through ComfyUI.
 
 | Wanted | Why it is open |
 |---|---|
-| **Render at the model's own resolution** | `GAP-09`, and the dominant quality lever. Clips default to 480×832 while Wan2.2 TI2V-5B is trained at 704×1280, so the stage discards detail the keyframe stage already paid for. At full resolution a bottle label reads correctly and fingers resolve individually — and two minutes of film costs about twelve hours on an 8 GB card. Block swapping, attention kernels and an offload strategy measured per GPU are what make that affordable |
-| **More video models** | Wan2.2 14B, LTX-Video, HunyuanVideo, CogVideoX behind one client interface, with VRAM-aware routing choosing between them |
-| **Shots longer than one clip** | Chaining a clip's last frame into the next clip's first frame lets a shot run past the model's frame budget without a cut |
-| **Camera motion from the model** | v2 removed the synthetic camera push from the edit stage: quantised to whole pixels it produced a 4.8 Hz tick that cancelled the RIFE interpolation the smooth stage spends ten minutes producing. Camera movement belongs in the video model's conditioning, not in a filter |
+| **Render at the model's own resolution** | The dominant quality lever. Clips default to 480×832 while Wan2.2 TI2V-5B is trained at 704×1280, so the stage discards detail the keyframe stage already paid for. At full resolution a bottle label reads correctly and fingers resolve individually — and two minutes of film costs about twelve hours on an 8 GB card. Block swapping, attention kernels and an offload strategy measured per GPU are what make that affordable; `scripts/sweep_clip.py` now exists to measure the trade rather than argue it |
+| **Beating the seed** | `GAP-17`. A clip's quality is decided by its seed more than by any prompt change measured here: one scene scored `motion_jerk` 0.94, 4.63 and 5.82 at three seeds on an identical prompt, keyframe and settings. The harness half is closed — `sweep_clip.py --seeds N` reports mean ± spread — but nothing reduces the spread, and neither surface offers the obvious workaround of re-rolling one bad scene |
+| **Stable exposure** | `GAP-14`. Mean per-clip brightness spread across the thirteen sample scenes went from 1.91 to 5.41 in v2.1. Swept at three seeds on the two worst scenes, the prompt-style suffix that looked like a fix turns out to roughly double the motion itself and cut seed-to-seed dispersion, in a scene-dependent direction — so it is not one |
+| **Longer clips, not longer holds** | `GAP-18`. 3.32 s of the 13-scene film — 4.3% of its running time — is a cloned last frame, because a slow-paced Skill caps a clip at 5.0 s while narration slots run to 6.83 s. The fix is a longer clip, not a longer hold, and it costs render time per scene, so it wants measuring first |
+| **More video models** | Wan2.2 14B, LTX-Video, HunyuanVideo, CogVideoX behind one client interface, with VRAM-aware routing. This is also what would reopen the two paths below |
 | **Non-NVIDIA hardware** | An AMD ROCm path, and Apple Silicon. Everything today assumes CUDA |
-| **Cancel inside a clip** | `GAP-05`. A cancel is observed at scene boundaries, so one long clip must finish first |
+| **Cancel inside a clip** | `GAP-05`, narrowed in v2.1: the edit now checks the same hook between segments, where it used to be uninterruptible. A cancel is still only observed at scene boundaries, so one long clip must finish first |
+
+**Tried, rendered, and removed — don't start here.** Both were built in v2.1 and taken out rather
+than shipped behind a flag. They are model limits, not missing code, and they reopen only with a
+different checkpoint:
+
+- **Camera trajectory conditioning** (`GAP-10`) — ComfyUI's `WanCameraEmbedding` builds its
+  trajectory at Wan2.1's VAE stride and raises a tensor-size error against Wan2.2 TI2V-5B. A named
+  camera move now reaches the model as words; `render_spec.CAMERA_MOVES` keeps that node's own
+  vocabulary, so stories need no rewriting if a compatible checkpoint ever is installed.
+- **First-and-last-frame rendering** (`GAP-11`) — `WanFirstLastFrameToVideo` returns a well-formed
+  clip whose content is unrelated to either conditioning image. It fails *silently*, which is worse
+  than failing, so `keyframe_end` is refused outright. It wants the Wan2.1 FLF2V checkpoint and a
+  CLIP-Vision encoder. A state change is authored today as two scenes with a cut between them.
 
 Pick one and [open an issue](https://github.com/06pratyush/ai-video-pipeline/issues/new/choose)
 before starting — for work this size, agreeing the design first is the step that saves a rewrite.
@@ -781,6 +807,6 @@ Built on the shoulders of these excellent open-source projects:
 
 <br><br>
 
-<sub>Released under the MIT License · v2.0.1</sub>
+<sub>Released under the MIT License · v2.1.0</sub>
 
 </div>
