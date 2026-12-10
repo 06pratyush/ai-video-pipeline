@@ -83,6 +83,18 @@ def cancel(queue_item_id: str):
         db.close()
 
 
+def _free_torch():
+    """Drop whatever a finished torch stage left on the card before the next one loads."""
+    try:
+        import gc
+        import torch
+        gc.collect()
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+
+
 class _Cancelled(Exception):
     """Raised inside the pipeline to unwind cleanly when the user cancels a running job."""
 
@@ -183,9 +195,8 @@ def _run_pipeline(queue_item_id: str, project_id: str):
 
         base_dir = Path("app/projects") / project_id
         audio_dir = base_dir / "audio"
-        scenes_dir = base_dir / "scenes"
         final_dir = base_dir / "final"
-        for d in (audio_dir, scenes_dir, final_dir):
+        for d in (audio_dir, final_dir):
             d.mkdir(parents=True, exist_ok=True)
 
         # Projects are created with an empty script (the user writes it in the editor).
@@ -231,9 +242,25 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                 db.add(Scene(project_id=project_id, index=i, prompt=p))
         db.commit()
 
-        # ── Step 3: Generate audio ────────────────────────────────────
+        # ── Step 3: Narrate one line per scene ────────────────────────
+        # The app used to speak the whole script in a single pass. That is why its scenes
+        # could not be cut to the voice or captioned on the word: there was no per-scene
+        # line to time anything against. The script is split on sentence boundaries into
+        # one line per scene, exactly as a story file has always been written by hand.
         _emit(project_id, "audio", 0.2, "running", "Generating voice audio...")
+        from app.backend.pipeline import stages, story_edit
         from app.backend.pipeline.kokoro_tts import KokoroTTSClient
+
+        scene_rows = (db.query(Scene).filter_by(project_id=project_id)
+                      .order_by(Scene.index).all())
+        ws = stages.Workspace(base_dir)
+        ws.mkdirs()
+        narration_lines = story_edit.split_narration(narration, len(scene_rows))
+        if not narration_lines:
+            raise RuntimeError("This project's script has no words to narrate.")
+        # A script shorter than the scene count yields fewer lines; render that many.
+        scene_rows = scene_rows[:len(narration_lines)]
+
         # Skill voice takes precedence; fall back to project voice, then default
         effective_voice = (
             (skill_data.get("voice") if skill_data else None)
@@ -241,11 +268,35 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             or "af_sarah"
         )
         effective_speed = float(skill_data.get("voice_speed", 1.0)) if skill_data else 1.0
-        tts = KokoroTTSClient(voice=effective_voice, speed=effective_speed)
-        audio_path = str(audio_dir / "narration.wav")
-        audio_path, audio_duration = tts.generate(narration, audio_path)
+        tts = KokoroTTSClient(voice=effective_voice, speed=effective_speed,
+                              lang="b" if effective_voice.startswith("b") else "a")
+        durations: list[float] = []
+        for i, line in enumerate(narration_lines, 1):
+            _, dur = tts.generate(line, str(ws.audio(i)))
+            durations.append(round(dur, 3))
+            _emit(project_id, "audio", 0.2 + 0.04 * i / len(narration_lines), "running",
+                  f"Narrating line {i}/{len(narration_lines)}...")
+        (base_dir / "audio" / "durations.json").write_text(_json.dumps(durations))
+        audio_duration = sum(durations)
         project.audio_duration = audio_duration
         db.commit()
+        tts = None
+        _free_torch()   # Kokoro leaves the card before anything else is loaded onto it
+
+        # Word timings, so captions land on the spoken word rather than on a guess.
+        heard: list = []
+        try:
+            from app.backend.pipeline import whisper_client
+            if whisper_client.is_available():
+                heard = [whisper_client.word_timestamps(str(ws.audio(i)), "small.en")
+                         for i in range(1, len(durations) + 1)]
+                (base_dir / "audio" / "words.json").write_text(_json.dumps(heard))
+                _free_torch()
+            else:
+                print("[QUEUE] faster-whisper not installed; captions timed by word length")
+        except Exception as e:  # noqa: BLE001 - captions degrade, the render carries on
+            print(f"[QUEUE] Word timing failed ({e}); captions timed by word length")
+            heard = []
 
         # ── Step 3b: Generate background music (optional) ─────────────
         music_path: str | None = None
@@ -257,167 +308,139 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         # once the LLM has left the GPU. MusicGen remains the fallback.
         music_mood = ((skill_data.get("music_mood") if skill_data else None) or "ambient_score")
 
-        # ── Step 4: Generate video clips ─────────────────────────────
-        # Unload LLM from VRAM before loading video model
-        from app.backend.services import vram_manager, generation_cache
-        vram_manager.prepare_for_video(llm_name)
-        free_vram = vram_manager.get_free_vram_mb()
+        # ── Step 4: keyframes and clips, on the path the CLI also uses ───
+        # Until v2.1 this was a second implementation of the same stages: it had no
+        # character sheets, and it passed scene 1's *whole keyframe* as the reference for
+        # every later scene, which bled entire compositions from one shot into the next.
+        # Both surfaces now call app.backend.pipeline.stages.
+        import shutil as _shutil
+
+        from app.backend.services import comfyui_manager, compute_backend, generation_cache
+        from app.backend.services import project_spec, vram_manager
+
+        # Where the GPU work runs. Remote is refused loudly rather than run here: see
+        # app/backend/services/compute_backend.py.
+        try:
+            backend = compute_backend.resolve(render_opts.get("compute"))
+        except compute_backend.BackendError as e:
+            raise RuntimeError(f"Remote rendering was asked for but is not usable: {e}")
+
+        vram_manager.prepare_for_video(llm_name)   # the LLM leaves the GPU before Wan arrives
+        # This machine's free VRAM only limits which engine fits when this machine is doing
+        # the work. On a remote GPU it would wrongly degrade Kontext to schnell.
+        free_vram = vram_manager.get_free_vram_mb() if backend.kind == "local" else None
 
         skill_resolution = (skill_data.get("resolution", "1080p") if skill_data else "1080p")
+        scenes = scene_rows
 
-        scenes = db.query(Scene).filter_by(project_id=project_id).order_by(Scene.index).all()
-        from app.backend.pipeline.wan_client import (
-            WanVideoClient, DEFAULT_WORKFLOW, frames_for_seconds,
-        )
-        workflow_path = DEFAULT_WORKFLOW
+        spec = project_spec.spec_from_project(project, scenes, skill_data, render_opts,
+                                              free_vram_mb=free_vram, backend=backend,
+                                              narration_lines=narration_lines)
 
-        video_clips = []
-        try:
-            from app.backend.services import comfyui_manager
-            comfyui_manager.start()
-            wan = WanVideoClient(workflow_path)
-        except FileNotFoundError:
-            wan = None
-
-        # Render clips in the skill's aspect ratio (cropping 16:9 to 9:16 later
-        # throws away 70% of the frame). 480p-class sizes fit an 8 GB GPU.
-        aspect = (skill_data.get("aspect_ratio", "16:9") if skill_data else "16:9")
-        clip_w, clip_h = {"9:16": (480, 832), "1:1": (640, 640)}.get(aspect, (832, 480))
-        clip_seconds = audio_duration / max(len(scenes), 1)
-        clip_frames = frames_for_seconds(min(max(clip_seconds, 2.0), 5.0))
-
-        # Smart model routing based on free VRAM
         model_id, routing_warning = vram_manager.route_video_model("wan2.2-ti2v-5b", free_vram)
         if routing_warning:
-            _emit(project_id, f"scene_0", 0.29, "running", f"Note: {routing_warning}")
+            _emit(project_id, "scene_0", 0.29, "running", f"Note: {routing_warning}")
 
-        # ── v2: keyframes for consistent characters ───────────────────
-        # Scene 1 is drawn by FLUX schnell; with "kontext" every later scene is drawn by
-        # FLUX Kontext *from scene 1's keyframe*, so the same characters and look carry
-        # through. Wan2.2 then animates each keyframe (image-to-video).
-        from app.backend.pipeline import image_client
-        consistency = render_opts.get("consistency")
-        if consistency is None:
-            consistency = "schnell" if image_client.available("schnell") else "none"
-        if consistency == "kontext" and not image_client.available("kontext"):
-            consistency = "schnell" if image_client.available("schnell") else "none"
-        keyframes: dict[int, str] = {}
-        if wan is not None and consistency != "none":
-            from app.backend.pipeline.comfy_client import ComfyClient
-            ComfyClient().free()
-            kw, kh = image_client.keyframe_size(clip_w, clip_h)
-            style = (skill_data.get("style_suffix") or "") if skill_data else ""
-            first_key: str | None = None
-            clients: dict[str, image_client.ImageClient] = {}
-            for i, scene in enumerate(scenes):
-                _abort_if_cancelled(queue_item_id)
-                if scene.status == "locked" and scene.video_path and Path(scene.video_path).exists():
-                    continue
-                _emit(project_id, f"keyframe_{i+1}", 0.25 + 0.05 * i / max(len(scenes), 1),
-                      "running", f"Drawing keyframe {i+1}/{len(scenes)}...")
-                dest = scenes_dir / f"key_{i:02d}.png"
-                use = "kontext" if (consistency == "kontext" and first_key) else "schnell"
-                try:
-                    client = clients.setdefault(use, image_client.ImageClient(use))
-                    text = ", ".join(t for t in (scene.prompt or "", style) if t)
-                    if use == "kontext":
-                        text = ("Keep the same characters, faces, clothing and art style as this "
-                                f"image, in a new scene: {text}")
-                        client.generate(text, dest, kw, kh, seed=(scene.seed or 0) + 2000,
-                                        reference=first_key)
-                    else:
-                        client.generate(text, dest, kw, kh, seed=(scene.seed or 0) + 2000)
-                    keyframes[i] = str(dest)
-                    first_key = first_key or str(dest)
-                except Exception as e:
-                    print(f"[QUEUE] Keyframe {i+1} failed (clip falls back to text-only): {e}")
-            ComfyClient().free()
+        by_index = {i: s for i, s in enumerate(scenes, 1)}
+        cache_model = f"{model_id}+{spec.keyframe_engine}"
 
-        for i, scene in enumerate(scenes):
-            # Cancellation is checked per scene: scene generation is the long pole,
-            # so this is the granularity at which a cancel can actually take effect.
-            _abort_if_cancelled(queue_item_id)
+        def _record(kind: str, index: int, path):
+            """Persist what a stage produced; a finished clip becomes the scene's video."""
+            scene = by_index.get(index)
+            if kind == "clip" and scene is not None:
+                scene.video_path = str(path)
+                scene.status = "done"
+                scene.model_used = model_id
+                db.commit()
+                generation_cache.put(scene.prompt or "", scene.seed, cache_model,
+                                     skill_resolution, str(path))
 
+        def _progress(stage: str, fraction: float, message: str):
+            base = {"refs": 0.24, "keyframes": 0.26, "clips": 0.30, "smooth": 0.70}.get(stage, 0.3)
+            span = {"refs": 0.02, "keyframes": 0.04, "clips": 0.40, "smooth": 0.04}.get(stage, 0.1)
+            _emit(project_id, stage, base + span * fraction, "running", message)
+
+        def _warn(m: str):
+            # A warning on the daemon's stdout is a warning nobody reads, so it also goes
+            # down the channel the interface is already listening to. Status and progress
+            # are left exactly where the stage had them: this reports, it does not advance.
+            print(f"[QUEUE]{m}")
+            _emit(project_id, "warning", 0.0, "running", m.strip())
+
+        hooks = stages.Hooks(
+            log=lambda m: print(f"[QUEUE]{m}"),
+            warn=_warn,
+            progress=_progress,
+            cancelled=lambda: _is_cancelled(queue_item_id),
+            on_artifact=_record,
+        )
+
+        # A locked scene, or one already in the cache, is placed into the workspace so the
+        # stages skip it. Resumability here is the same file-existence rule as the CLI's,
+        # which is why the cache can feed it without the stages knowing a cache exists.
+        for i, scene in by_index.items():
+            dest = ws.clip(i)
+            if dest.exists():
+                continue
             if scene.status == "locked" and scene.video_path and Path(scene.video_path).exists():
-                video_clips.append(scene.video_path)
+                _shutil.copy2(scene.video_path, dest)
                 continue
-
-            prog = 0.3 + (0.4 * i / max(len(scenes), 1))
-
-            # ── Cache check ───────────────────────────────────────────
-            cache_model = f"{model_id}+{consistency}"
-            cache_hit = generation_cache.get(
-                scene.prompt or "", scene.seed, cache_model, skill_resolution
-            )
-            if cache_hit:
-                dest = str(scenes_dir / f"scene_{i:02d}_cached.mp4")
-                clip_path = generation_cache.copy_cached(cache_hit, dest)
-                scene.video_path = clip_path
-                scene.status = "done"
+            hit = generation_cache.get(scene.prompt or "", scene.seed, cache_model,
+                                       skill_resolution)
+            if hit:
+                generation_cache.copy_cached(hit, str(dest))
+                scene.video_path, scene.status = str(dest), "done"
                 db.commit()
-                video_clips.append(clip_path)
-                _emit(project_id, f"scene_{i+1}", prog, "running",
-                      f"Scene {i+1}/{len(scenes)} — loaded from cache")
-                continue
+                _emit(project_id, f"scene_{i}", 0.3, "running",
+                      f"Scene {i}/{len(scenes)} — loaded from cache")
 
-            _emit(project_id, f"scene_{i+1}", prog, "running",
-                  f"Generating scene {i+1}/{len(scenes)}...")
-            if wan is None:
-                scene.status = "error"
-                scene.error_message = "ComfyUI workflow not found"
-                db.commit()
-                continue
+        comfy_ready = True
+        if backend.kind == "local":
             try:
-                clip_path = wan.generate(
-                    prompt=scene.prompt or "",
-                    output_dir=str(scenes_dir),
-                    width=clip_w,
-                    height=clip_h,
-                    num_frames=clip_frames,
-                    seed=scene.seed,
-                    start_image=keyframes.get(i),
-                )
-                scene.video_path = clip_path
-                scene.status = "done"
-                db.commit()
-                video_clips.append(clip_path)
-                # Store in cache for future runs
-                generation_cache.put(
-                    scene.prompt or "", scene.seed, cache_model, skill_resolution, clip_path
-                )
-            except Exception as e:
-                scene.status = "error"
-                scene.error_message = str(e)
-                db.commit()
-                print(f"[QUEUE] Scene {i+1} failed: {e}")
+                comfyui_manager.start()
+            except Exception as e:  # noqa: BLE001 — no ComfyUI must not look like a crash
+                print(f"[QUEUE] ComfyUI unavailable: {e}")
+                comfy_ready = False
+        else:
+            # A rented GPU with no models or no custom nodes on it used to fail deep inside
+            # ComfyClient.wait. Ask once, up front, and say so in one sentence.
+            problems = compute_backend.preflight(backend, session=stages.session(spec))
+            if problems:
+                raise RuntimeError("; ".join(problems))
+            _emit(project_id, "scene_0", 0.29, "running",
+                  f"Rendering on {backend.label} ({backend.comfyui_url})")
 
-        # ── Step 5: Merge clips ───────────────────────────────────────
+        video_clips: list[str] = []
+        if comfy_ready:
+            try:
+                sheets = stages.ensure_sheets(spec, ws, hooks)
+                keyframes = stages.ensure_keyframes(spec, ws, hooks, sheets=sheets)
+                clips = stages.ensure_clips(spec, ws, hooks, keyframes=keyframes,
+                                            durations=durations)
+                video_clips = [str(p) for p in clips.values() if Path(p).exists()]
+                smoothed = stages.ensure_smooth(spec, ws, hooks)
+                if smoothed and len(smoothed) == len(video_clips):
+                    video_clips = [str(p) for p in smoothed.values()]
+            except stages.Cancelled:
+                raise _Cancelled()
+            except Exception as e:  # noqa: BLE001
+                print(f"[QUEUE] Render stage failed: {e}")
+                for scene in scenes:
+                    if scene.status != "done":
+                        scene.status, scene.error_message = "error", str(e)
+                db.commit()
+        if not video_clips:
+            video_clips = [str(ws.clip(i)) for i in by_index if ws.clip(i).exists()]
+
+        # ── Step 5: Score it ──────────────────────────────────────────
         _abort_if_cancelled(queue_item_id)
 
         if not video_clips:
             raise RuntimeError("No video clips generated")
 
-        # ── v2: smooth each clip on the GPU (RIFE 48 fps + optional ESRGAN x2) ──
-        want_interp = render_opts.get("interpolation", True)
-        want_upscale = render_opts.get("upscaling", False)
-        gpu_smoothed = False
-        if want_interp and wan is not None:
-            try:
-                from app.backend.pipeline.smooth_client import SmoothClient
-                from app.backend.pipeline.comfy_client import ComfyClient
-                ComfyClient().free()
-                smoother = SmoothClient()
-                smoothed = []
-                for i, clip in enumerate(video_clips):
-                    _abort_if_cancelled(queue_item_id)
-                    _emit(project_id, "interpolating", 0.70 + 0.04 * i / len(video_clips), "running",
-                          f"Smoothing clip {i+1}/{len(video_clips)} to 48 fps on the GPU...")
-                    out = scenes_dir / f"smooth_{i:02d}.mp4"
-                    smoothed.append(str(smoother.smooth(clip, out, 24.0, upscale=want_upscale)))
-                video_clips, gpu_smoothed = smoothed, True
-            except Exception as e:
-                print(f"[QUEUE] GPU smoothing failed, using CPU interpolation instead: {e}")
-
+        # Interpolation and upscaling are no longer decided here: they reached the spec
+        # through spec_from_project and were applied by ensure_smooth on the GPU, so the
+        # CPU fallbacks this step used to run after the fact are gone with the old path.
         # ── v2: background music on the GPU (ACE-Step), MusicGen as fallback ──
         if want_music:
             _emit(project_id, "music", 0.75, "running", "Generating background music...")
@@ -425,10 +448,12 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             try:
                 from app.backend.pipeline.music_client import MusicClient
                 from app.backend.pipeline.comfy_client import ComfyClient
-                if wan is None or not ComfyClient().is_up():
-                    raise RuntimeError("ComfyUI is not running")
-                ComfyClient().free()
-                music_path = str(MusicClient().generate(music_mood, audio_duration + 1.0, music_out))
+                comfy = ComfyClient(backend.comfyui_url, stages.session(spec))
+                if not comfy_ready or not comfy.is_up():
+                    raise RuntimeError(f"ComfyUI is not reachable at {backend.comfyui_url}")
+                comfy.free()
+                music_path = str(MusicClient(backend.comfyui_url, stages.session(spec))
+                                 .generate(music_mood, audio_duration + 1.0, music_out))
             except Exception as e:
                 print(f"[QUEUE] ACE-Step music failed ({e}); trying MusicGen")
                 try:
@@ -439,84 +464,28 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                 except Exception as e2:
                     print(f"[QUEUE] Music generation failed (non-fatal): {e2}")
 
-        _emit(project_id, "merging", 0.76, "running", "Merging clips...")
-        from app.backend.pipeline.ffmpeg_merger import (
-            concatenate_clips, merge_video_audio, merge_with_background_music,
-            convert_aspect_ratio, apply_post_processing_chain, add_subtitles,
-        )
-        import shutil
+        # ── Step 6: the edit, on the path the CLI also uses ──────────
+        # This was six serial encodes -- concatenate, interpolate, merge, convert aspect
+        # ratio, post-process, burn subtitles -- each a full H.264 pass over an already
+        # degraded 480p source. The last five were always expressible as one filter graph,
+        # and pipeline/edit.py is that graph. It also brings the CLI's slot timeline and
+        # word-synced captions, which the app never had.
+        _emit(project_id, "merging", 0.76, "running", "Cutting the film...")
+        from app.backend.pipeline import edit as edit_stage
 
-        if len(video_clips) > 1:
-            concat_path = str(scenes_dir / "concat.mp4")
-            source_video = concatenate_clips(video_clips, concat_path)
-        else:
-            source_video = video_clips[0]
-
-        # ── Step 5b: CPU frame interpolation fallback ─────────────────
-        if want_interp and not gpu_smoothed:
-            _emit(project_id, "interpolating", 0.77, "running", "Interpolating to 30fps...")
-            try:
-                from app.backend.pipeline.rife_client import interpolate_to_fps
-                interp_path = str(scenes_dir / "interpolated.mp4")
-                source_video = interpolate_to_fps(source_video, interp_path, 30)
-            except Exception as e:
-                print(f"[QUEUE] Interpolation failed (non-fatal): {e}")
-
-        # ── Step 5c: Merge video + audio (with optional music) ────────
-        _emit(project_id, "merging", 0.79, "running", "Merging audio...")
-        merged_path = str(final_dir / "merged.mp4")
-        if music_path and Path(music_path).exists():
-            merge_with_background_music(source_video, audio_path, music_path, merged_path, audio_duration)
-        else:
-            merge_video_audio(source_video, audio_path, merged_path, audio_duration)
-
-        # ── Step 5d: Upscaling (optional) ─────────────────────────────
-        if want_upscale and not gpu_smoothed:  # already upscaled on the GPU with ESRGAN
-            _emit(project_id, "upscaling", 0.82, "running", "Upscaling to 1080p...")
-            try:
-                from app.backend.pipeline.esrgan_client import upscale_2x
-                upscaled_path = str(final_dir / "upscaled.mp4")
-                merged_path = upscale_2x(merged_path, upscaled_path)
-            except Exception as e:
-                print(f"[QUEUE] Upscaling failed (non-fatal): {e}")
-
-        # ── Step 5e: Aspect ratio + resolution ────────────────────────
-        aspect = skill_data.get("aspect_ratio", "16:9") if skill_data else "16:9"
-        resolution = skill_data.get("resolution", "1080p") if skill_data else "1080p"
-        aspect_path = str(final_dir / "aspect.mp4")
-        convert_aspect_ratio(merged_path, aspect_path, aspect, resolution)
-
-        # ── Step 5f: Post-processing chain (color grade, etc.) ────────
-        post_effects: list[str] = skill_data.get("post_processing", []) if skill_data else []
-        pp_path = str(final_dir / "postprocessed.mp4")
-        if post_effects:
-            _emit(project_id, "post_processing", 0.88, "running", "Applying post-processing...")
-            apply_post_processing_chain(aspect_path, pp_path, post_effects)
-        else:
-            shutil.copy2(aspect_path, pp_path)
-
-        # ── Step 5g: Subtitles (optional) ─────────────────────────────
         want_subtitles = render_opts.get("subtitles", False)
         if not want_subtitles and skill_data:
             want_subtitles = skill_data.get("subtitles", False)
 
-        final_path = str(final_dir / "final.mp4")
-        if want_subtitles:
-            _emit(project_id, "subtitles", 0.93, "running", "Generating subtitles...")
-            try:
-                from app.backend.pipeline.whisper_client import transcribe_to_srt_file, is_available
-                if is_available():
-                    srt_path = str(audio_dir / "subtitles.srt")
-                    transcribe_to_srt_file(audio_path, srt_path)
-                    add_subtitles(pp_path, srt_path, final_path)
-                else:
-                    print("[QUEUE] faster-whisper not available, skipping subtitles")
-                    shutil.copy2(pp_path, final_path)
-            except Exception as e:
-                print(f"[QUEUE] Subtitle generation failed (non-fatal): {e}")
-                shutil.copy2(pp_path, final_path)
-        else:
-            shutil.copy2(pp_path, final_path)
+        final_path = str(edit_stage.render_edit(
+            spec, ws, durations,
+            heard=heard or None,
+            hooks=hooks,
+            post=(skill_data.get("post_processing", []) if skill_data else []),
+            dest=final_dir / "final.mp4",
+            music=Path(music_path) if music_path else None,
+            captions=bool(want_subtitles),
+        ))
 
         # Re-check before writing the terminal state: a cancel landing during the
         # merge/post-process stage would otherwise be silently overwritten by 'done'.

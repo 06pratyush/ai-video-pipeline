@@ -35,8 +35,8 @@ def build_workflow(template: dict, tags: str, seconds: float, seed: int = 0, ste
 
 
 class MusicClient:
-    def __init__(self, comfyui_url: str = COMFYUI_URL):
-        self.comfy = ComfyClient(comfyui_url)
+    def __init__(self, comfyui_url: str = COMFYUI_URL, session=None):
+        self.comfy = ComfyClient(comfyui_url, session)
         self.template = load_workflow(WORKFLOW)
         require_nodes(self.template, "positive", "latent", "sampler", "save", name=WORKFLOW)
 

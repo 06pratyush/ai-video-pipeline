@@ -1,4 +1,5 @@
 """Project CRUD endpoints."""
+import json
 import uuid
 from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
@@ -23,6 +24,12 @@ class ProjectCreate(BaseModel):
     skill_id: Optional[str] = None
 
 
+class CharacterIn(BaseModel):
+    """One recurring character. The key is the map key; this is what is drawn."""
+    description: str
+    seed: int = 7
+
+
 class ProjectUpdate(BaseModel):
     name: Optional[str] = None
     topic: Optional[str] = None
@@ -30,12 +37,19 @@ class ProjectUpdate(BaseModel):
     voice: Optional[str] = None
     num_scenes: Optional[int] = None
     skill_id: Optional[str] = None
+    # v2.1: recurring characters, {"noah": {"description": ..., "seed": ...}}. Declaring
+    # one is what turns on reference-based keyframes; with none, every scene is drawn
+    # independently, which is the safe default and what the app did before.
+    characters: Optional[dict[str, CharacterIn]] = None
 
 
 class SceneUpdate(BaseModel):
     prompt: Optional[str] = None
     status: Optional[str] = None  # locked | pending
     seed: Optional[int] = None
+    # v2.1: what Wan animates, and which declared characters are in frame.
+    motion_prompt: Optional[str] = None
+    cast: Optional[list[str]] = None
 
 
 def _project_to_dict(p: Project) -> dict:
@@ -54,7 +68,18 @@ def _project_to_dict(p: Project) -> dict:
         "audio_duration": p.audio_duration,
         "final_path": p.final_path,
         "thumbnail_path": p.thumbnail_path,
+        "characters": _loads(p.characters, {}),
     }
+
+
+def _loads(raw, default):
+    """Columns that hold JSON are text in SQLite; the API speaks objects."""
+    if not raw:
+        return default
+    try:
+        return json.loads(raw)
+    except (TypeError, ValueError):
+        return default
 
 
 def _scene_to_dict(s: Scene) -> dict:
@@ -70,6 +95,8 @@ def _scene_to_dict(s: Scene) -> dict:
         "seed": s.seed,
         "model_used": s.model_used,
         "error_message": s.error_message,
+        "motion_prompt": s.motion_prompt,
+        "cast": _loads(s.cast, []),
     }
 
 
@@ -111,8 +138,21 @@ def update_project(project_id: str, data: ProjectUpdate, db: Session = Depends(g
     p = db.query(Project).filter_by(id=project_id).first()
     if not p:
         raise HTTPException(status_code=404, detail="Project not found")
-    for field, value in data.model_dump(exclude_none=True).items():
-        setattr(p, field, value)
+    fields = data.model_dump(exclude_none=True)
+    if "characters" in fields:
+        # A key becomes a file name (refs/<key>.png), so it is checked here as well as in
+        # the render path. Storing a bad one and dropping it later loses a character with
+        # no message; refusing it says which name is the problem.
+        from app.backend.pipeline.render_spec import KEY_RE
+        bad = sorted(k for k in fields["characters"] if not KEY_RE.match(str(k)))
+        if bad:
+            raise HTTPException(
+                status_code=400,
+                detail=f"character name(s) {', '.join(bad)} must be 1-40 characters of "
+                       f"a-z, 0-9, underscore or hyphen")
+    for field, value in fields.items():
+        # characters is a JSON column; everything else is a scalar.
+        setattr(p, field, json.dumps(value) if field == "characters" else value)
     db.commit()
     db.refresh(p)
     return _project_to_dict(p)
@@ -142,7 +182,7 @@ def update_scene(
     if not s:
         raise HTTPException(status_code=404, detail="Scene not found")
     for field, value in data.model_dump(exclude_none=True).items():
-        setattr(s, field, value)
+        setattr(s, field, json.dumps(value) if field == "cast" else value)
     db.commit()
     db.refresh(s)
     return _scene_to_dict(s)
