@@ -606,3 +606,15 @@
 - **Context Modifications:** The engine's root is now `engineRoot()`, and nothing in Electron may assume `process.resourcesPath` is writable or persistent. Anything new the engine reads at run time must be added to `extraResources` or installed copies will not have it. Colours come from tokens only; `prompt`, `confirm` and `alert` must not be used. `ProjectHeader.STAGES` mirrors the backend's progress stage names, so a new stage has to be added there to appear in the tracker. [GAP-20] opened.
 
 ---
+
+- **Timestamp:** 2026-12-11T12:01:34Z
+- **Trigger Event:** `design/` had been sitting untracked in the working folder since the Arctic Ice Glass work. Asked whether to commit it, the owner said to.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `design/arctic-ice-glass/`
+- **Intent:** Version the design source the 2.2.0 interface was built from, so the tokens in `src/index.css` have a reviewable origin rather than being numbers someone once chose.
+- **Bugs Discovered:** None; nothing executable was added. Checked before committing rather than after, because this repository is public and a commit to it is a publication: every file was scanned for credentials, keys, emails and absolute paths. The only hits were the word "token" in contrast tables -- design tokens -- and `canvas.json` holds board geometry and titles only, with `attachments` empty. One thing the scan did surface: `Foundations.dc.html` refers to "Tokens that had to change from the PDF", so a source PDF exists outside the repository and is not included here.
+- **Fixes Applied:** Added 9 files, 344 KB: a design-canvas project (`Main`, `RenderLight`, `Boot`, `Foundations`, `Components`, `UXLaws`, `Brand` as `.dc.html` boards plus `canvas.json`) and `noise.png`. Committed on `feat/arctic-ice-glass`, whose tree was byte-identical to main because [PR #16] squash-merged it, so this PR's diff is exactly these files and nothing else.
+- **Verification:** `git diff --stat` against main before the commit was empty, and after it lists only the 9 added paths -- so nothing from the 2.2.0 slice is being re-proposed. No code, test or dependency changed, so no suite was re-run; the three suites were last green at 49/35/26 on the dialogue branch. NOT verified: the boards have not been opened and rendered, so whether every one still displays correctly outside the tool that made them is unknown; and no check ties these tokens to the values actually in `app/frontend/src/index.css`, so the two can drift apart silently from here.
+- **Context Modifications:** `design/` is now tracked, and was never in `.gitignore` -- unlike `docs/`, `memory/` and `.claude/`, which are. Anything added under it from now on is published on push. The design source and the CSS tokens are two copies of the same decisions with nothing keeping them in step, which is the kind of duplication this log has twice resolved by deleting one side; if they diverge, `src/index.css` is the one that ships.
+
+---
