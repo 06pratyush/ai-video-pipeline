@@ -48,16 +48,6 @@ DEFAULT_WORKFLOW = "app/workflows/wan22_ti2v_5b_gguf.json"
 #
 # A named camera move therefore reaches the model as words (render_spec.CAMERA_MOVES).
 
-# There is deliberately no camera-trajectory workflow. ComfyUI has WanCameraEmbedding
-# and WanCameraImageToVideo built in, and a workflow using them validates against
-# /object_info -- but rendering one with Wan2.2 TI2V-5B fails inside the node:
-#   The expanded size of the tensor (60) must match the existing size (30) at
-#   non-singleton dimension 4. Target sizes: [1, 16, 1, 104, 60]. Tensor: [48, 1, 52, 30]
-# 104x60 is 832x480 over 8 and 52x30 is the same over 16: those nodes build the
-# trajectory at Wan2.1's VAE stride, and the 2.2 5B VAE compresses twice as hard. They
-# belong to the Wan2.1 camera-control checkpoint, not this one. Named camera moves
-# therefore reach the model as words (render_spec.CAMERA_MOVES), as they always have.
-
 # Wan2.2 TI2V-5B: width/height must be multiples of 32, length = 4k + 1 frames, 24 fps.
 FPS = 24
 
@@ -145,6 +135,3 @@ class WanVideoClient:
                             seed, negative_prompt, start_name, settings)
         dest = Path(output_dir) / f"wan_{seed}_{int(time.time())}.mp4"
         return str(self.comfy.run(wf, dest, VIDEO_EXT, timeout_s, progress_callback))
-
-    def health_check(self) -> bool:
-        return self.comfy.is_up()

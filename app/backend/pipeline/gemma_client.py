@@ -1,8 +1,9 @@
-"""Gemma/Ollama interface — refactored from orchestrator.py call_gemma()."""
+"""Gemma through Ollama: refines the narration and writes the scene prompts."""
 import json
 import requests
 from typing import Optional
 
+# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
 OLLAMA_URL = "http://127.0.0.1:11434"
 
 FALLBACK_STYLE = ("cinematic film still, soft natural lighting, slow camera movement, "
@@ -126,19 +127,3 @@ class GemmaClient:
             return fit_to_scenes(prompts, narration, num_scenes, skill_template)
         except (json.JSONDecodeError, ValueError):
             return narration_prompts(narration, num_scenes, skill_template)
-
-    def list_models(self) -> list[dict]:
-        """Return all models installed in Ollama."""
-        try:
-            resp = requests.get(f"{self.base_url}/api/tags", timeout=10)
-            resp.raise_for_status()
-            return resp.json().get("models", [])
-        except Exception:
-            return []
-
-    def health_check(self) -> bool:
-        try:
-            resp = requests.get(f"{self.base_url}/api/tags", timeout=5)
-            return resp.status_code == 200
-        except Exception:
-            return False

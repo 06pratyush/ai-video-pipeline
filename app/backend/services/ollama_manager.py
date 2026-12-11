@@ -4,8 +4,8 @@ import time
 import requests
 import shutil
 
-# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
-OLLAMA_URL = "http://127.0.0.1:11434"
+from app.backend.pipeline.gemma_client import OLLAMA_URL
+
 _process: subprocess.Popen | None = None
 
 

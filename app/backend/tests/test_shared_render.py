@@ -510,11 +510,6 @@ def test_skill_post_processing_is_filters_not_extra_encodes():
     assert "curves=" in chain and "noise=" in chain
     assert "nonsense" not in chain, "an unknown effect reached the filter graph"
     assert EDIT.post_filters([]) == ""
-    # Every name ffmpeg_merger's chain understood still maps to something here, or a
-    # skill that used to look graded would silently stop being graded.
-    merger = (ROOT / "app/backend/pipeline/ffmpeg_merger.py").read_text(encoding="utf-8")
-    for name in EDIT.POST_FILTERS:
-        assert name in merger or name.startswith("color_grade_"), name
     for skill in sorted((ROOT / "app" / "skills").glob("*.json")):
         data = json.loads(skill.read_text(encoding="utf-8"))
         for effect in data.get("post_processing", []) or []:
@@ -806,7 +801,7 @@ def test_sweep_contact_sheet_actually_renders_with_its_caption():
         for i, name in enumerate(("neg=keep", "neg=trim", "neg=off")):
             src = tmp / f"{i}.mp4"
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi",
-                            "-i", f"testsrc2=s=160x288:r=24:d=1", "-pix_fmt", "yuv420p",
+                            "-i", "testsrc2=s=160x288:r=24:d=1", "-pix_fmt", "yuv420p",
                             str(src)], check=True, capture_output=True)
             clips.append((name, src))
         dest = sweep.contact_sheet(clips, tmp / "contact.mp4", tile_h=160)

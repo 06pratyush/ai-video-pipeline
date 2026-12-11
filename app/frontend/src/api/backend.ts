@@ -106,12 +106,6 @@ export const api = {
     check: () => req<UpdateCheck>('GET', '/updates/check'),
   },
 
-  // ── Voices (cloning) ──────────────────────────────────────────────────────
-  voices: {
-    list:   () => req<{ xtts_available: boolean; voices: VoiceClip[] }>('GET', '/voices/'),
-    delete: (id: string) => req('DELETE', `/voices/${id}`),
-  },
-
   // ── Long-form ─────────────────────────────────────────────────────────────
   longform: {
     preview: (script: string, chunkWords?: number) =>
@@ -399,13 +393,6 @@ export interface UpdateCheck {
     macos_x64?: string
   }
   error?: string
-}
-
-export interface VoiceClip {
-  id: string
-  name: string
-  path: string
-  size_kb: number
 }
 
 export interface LongFormChunk {

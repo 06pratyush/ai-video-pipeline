@@ -5,8 +5,8 @@ import sys
 import requests
 from pathlib import Path
 
-# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
-COMFYUI_URL = "http://127.0.0.1:8188"
+from app.backend.pipeline.comfy_client import COMFYUI_URL
+
 _process: subprocess.Popen | None = None
 _comfyui_path: str | None = None
 

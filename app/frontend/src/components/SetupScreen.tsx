@@ -28,7 +28,7 @@ const STEP_LABELS: Record<string, string> = {
   ollama:       'Ollama LLM server',
   llm:          'Language model download',
   comfyui:      'ComfyUI video engine',
-  wan_model:    'Wan2.1 video model',
+  models:       'Video, image and music models',
   frontend:     'Frontend dependencies',
 }
 
@@ -49,7 +49,6 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
   const [showLogs, setShowLogs]     = useState(false)
   const [fatal, setFatal]           = useState<string | null>(null)
   const [complete, setComplete]     = useState(false)
-  const [retrying, setRetrying]     = useState(false)
   const logsEndRef                  = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -106,12 +105,10 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   const handleRetry = () => {
-    setRetrying(true)
     setFatal(null)
     setSteps((prev) => prev.map((s) => ({ ...s, status: s.status === 'error' ? 'waiting' : s.status })))
     const api = window.electronAPI
     api?.startSetup()
-    setRetrying(false)
   }
 
   const activeStep = steps.find((s) => s.status === 'running')
@@ -163,8 +160,8 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
             <div role="alert" className="rounded-card p-4 bg-error-soft border border-error/30">
               <p className="flex items-center gap-2 font-medium text-error"><Icon name="alert" />Setup failed</p>
               <p className="text-[13px] text-text-secondary mt-1 mb-4 break-words">{fatal}</p>
-              <button className="btn-primary" onClick={handleRetry} disabled={retrying}>
-                <Icon name="reset" />{retrying ? 'Retrying…' : 'Try again'}
+              <button className="btn-primary" onClick={handleRetry}>
+                <Icon name="reset" />Try again
               </button>
             </div>
           )}

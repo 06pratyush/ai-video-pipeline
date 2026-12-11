@@ -3,7 +3,7 @@ import subprocess
 
 import requests
 
-from app.backend.services.ollama_manager import OLLAMA_URL
+from app.backend.pipeline.gemma_client import OLLAMA_URL
 
 
 def vram_mb() -> tuple[int, int] | None:

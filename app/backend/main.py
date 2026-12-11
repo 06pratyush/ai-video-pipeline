@@ -11,7 +11,7 @@ from app.backend.db import init_db
 from app.backend import daemon
 from app.backend.routes import (
     projects, generation, models, skills, system, templates, versions, batch,
-    updates, voices, longform,
+    updates, longform,
 )
 from app.backend.origins import LOOPBACK, OriginGuard
 from app.backend.version import VERSION, BUILD
@@ -52,7 +52,6 @@ app.include_router(templates.router)
 app.include_router(versions.router)
 app.include_router(batch.router)
 app.include_router(updates.router)
-app.include_router(voices.router)
 app.include_router(longform.router)
 
 
