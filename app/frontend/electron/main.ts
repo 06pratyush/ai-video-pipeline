@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, shell, ipcMain } from 'electron'
 import { delimiter, join, resolve } from 'path'
 import { spawn, spawnSync, ChildProcess } from 'child_process'
-import { closeSync, openSync } from 'fs'
+import { closeSync, existsSync, openSync } from 'fs'
 import { engineRoot, isDev, needsSetup, syncEngine, venvPython } from './root'
 
 let win: BrowserWindow | null = null
@@ -53,13 +53,37 @@ ipcMain.on('window:theme', (e, theme: unknown) => {
   BrowserWindow.fromWebContents(e.sender)?.setTitleBarOverlay(overlay(theme === 'light' ? 'light' : 'dark'))
 })
 
+// ── Python ────────────────────────────────────────────────────────────────────
+/**
+ * A Python to run setup with. The first one on PATH may be too new for the speech engine, and
+ * the installer deliberately leaves the one it adds off PATH, so the versions that work are
+ * looked for by name first. The same three as installer/bootstrap.py.
+ */
+function findPython(): { command: string; args: string[] } {
+  if (process.platform !== 'win32') return { command: 'python3', args: [] }
+  const versions = ['3.11', '3.12', '3.10']
+  const homes = [
+    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, 'Programs', 'Python'),
+    process.env.ProgramFiles,
+  ]
+  for (const version of versions) {
+    for (const home of homes) {
+      const command = home && join(home, `Python${version.replace('.', '')}`, 'python.exe')
+      if (command && existsSync(command)) return { command, args: [] }
+    }
+    const tried = spawnSync('py', [`-${version}`, '-c', ''], { windowsHide: true, timeout: 10_000 })
+    if (tried.status === 0) return { command: 'py', args: [`-${version}`] }
+  }
+  return { command: 'python', args: [] }
+}
+
 // ── Bootstrap IPC ─────────────────────────────────────────────────────────────
 function startBootstrap() {
   const root = engineRoot()
   const send = (msg: unknown) => win?.webContents.send('setup:message', msg)
 
-  const child = spawn(process.platform === 'win32' ? 'python' : 'python3',
-    [join(root, 'installer', 'bootstrap.py')],
+  const python = findPython()
+  const child = spawn(python.command, [...python.args, join(root, 'installer', 'bootstrap.py')],
     { cwd: root, stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true })
   bootstrapProcess = child
 

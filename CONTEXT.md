@@ -617,3 +617,14 @@
 - **Context Modifications:** `AIVS_PROJECTS_DIR` moves the projects folder (tests use it) and `AIVS_PYTHON` names the engine's interpreter. Voice cloning and the MusicGen fallback are gone by the user's decision. Not tested: macOS, Linux, a remote backend, a first-run install.
 
 ---
+- **Timestamp:** 2026-12-11T18:41:55Z
+- **Trigger Event:** User request: a custom Windows installer for people who download the application, with the option of a desktop shortcut. The user chose a branded wizard that also installs Python.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `app/frontend/build/` (`installer.nsh`, `installer-art.py`, two bitmaps), `app/frontend/electron/main.ts`, docs
+- **Intent:** Stay on NSIS through electron-builder's own hooks, so upgrades and uninstalling keep working, rather than replace the installer.
+- **Bugs Discovered:** The app ran setup with whichever `python` came first on PATH, so a Python the installer added without touching PATH would not have been found.
+- **Fixes Applied:** An options page (desktop shortcut, Python 3.11, disk space). The shortcut answer is kept in the registry and survives upgrades. Python comes from python.org and is checked against a pinned SHA-256; a mismatch is deleted unopened. `findPython()` in `main.ts` looks for 3.11, 3.12, then 3.10. Uninstalling asks about the models, No by default.
+- **Verification:** The built installer was run on Windows 11 for one user: every page; shortcut on, off, and across interactive and silent upgrades; uninstall answering No and Yes, on dummy files. The published Python file matched the pin and carries a valid Python Software Foundation signature; a wrong hash and a dead link were refused. The installed app started setup with Python 3.11. NOT verified: running Python's installer on a computer without Python; "everyone" mode; a clean machine.
+- **Context Modifications:** `PYTHON_URL` and `PYTHON_SHA256` change together. The three supported versions are listed in `bootstrap.py`, `main.ts` and `installer.nsh`. The installer is still unsigned, so SmartScreen warns.
+
+---

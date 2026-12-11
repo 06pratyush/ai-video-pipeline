@@ -251,23 +251,24 @@ Write a script. Pick a Skill. Hit Generate. Five to fifteen minutes later you ha
 <td width="50%" valign="top">
 
 ### Windows
-NSIS installer or portable .exe
+Download the installer from [Releases](https://github.com/06pratyush/ai-video-pipeline/releases) and open it. It lets you choose a desktop shortcut, and installs Python for you if you need it.
 ```
-AI-Video-Studio-2.0.0-x64.exe
+AI-Video-Studio-2.2.0-x64.exe
 ```
+If Windows shows *unknown publisher*, choose **More info**, then **Run anyway**. The app is not code-signed. A portable .exe is there too.
 
 ### Linux
 AppImage (universal) or .deb
 ```
-AI-Video-Studio-2.0.0-x64.AppImage
-AI-Video-Studio-2.0.0-x64.deb
+AI-Video-Studio-2.2.0-x64.AppImage
+AI-Video-Studio-2.2.0-x64.deb
 ```
 
 ### macOS
 DMG for Apple Silicon or Intel
 ```
-AI-Video-Studio-2.0.0-arm64.dmg
-AI-Video-Studio-2.0.0-x64.dmg
+AI-Video-Studio-2.2.0-arm64.dmg
+AI-Video-Studio-2.2.0-x64.dmg
 ```
 
 </td>
