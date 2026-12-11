@@ -651,3 +651,27 @@
 - **Context Modifications:** The site marks up 5 of its 8 FAQ entries as JSON-LD, and 2 of those 5 answers do not match their visible text. Both conditions are identical before and after this merge, so they are pre-existing authoring, left alone. Measured timings on both pages predate the 2.3.0 consolidation and were not re-measured.
 
 ---
+
+- **Timestamp:** 2026-12-11T19:23:38Z
+- **Trigger Event:** User request: make the README's Linux download names match the v2.3.0 release.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `README.md` (Install section)
+- **Intent:** The README listed `x64` for both Linux files; electron-builder names them `x86_64.AppImage` and `amd64.deb`.
+- **Bugs Discovered:** None beyond the wrong names.
+- **Fixes Applied:** The two filenames now match the published release assets.
+- **Verification:** Compared against the asset list of release v2.3.0 on GitHub.
+- **Context Modifications:** None.
+
+---
+
+- **Timestamp:** 2026-12-11T20:26:40Z
+- **Trigger Event:** Auto-fix reported PR #12 conflicting with `main` again, after PR #21 (`docs/linux-filenames`) merged and moved `main` to `a900e63`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Take main's new entry without dropping this branch's, and re-check whether anything #21 changed touches this PR's two files.
+- **Bugs Discovered:** None in this branch. One outside it, found while checking #21's claim: release v2.3.0 was published at 19:15:08Z and its Linux assets are `AI-Video-Studio-2.3.0-x86_64.AppImage` and `AI-Video-Studio-2.3.0-amd64.deb`, not the `x64` pair. electron-builder's `${arch}` macro is target-aware -- the same `artifactName` template yields `x64` for NSIS and dmg, `x86_64` for AppImage and `amd64` for deb -- so an explicit `artifactName` does not fix the arch string, and the published asset list is the only reliable oracle. PR #11's README resolution chose the `x64` pair on the opposite reasoning and is wrong on those two lines; it must take main's names when that branch is next merged. This branch is unaffected: `llms.txt` and `site/index.html` name formats only ("AppImage or .deb"), never filenames.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 19:18:00Z before 19:23:38Z, separated by the file's own `---` rule. Nothing else changed.
+- **Verification:** 0 markers. 45 distinct entries in timestamp order; nothing lost from either side and nothing invented. The one duplicate timestamp (`2026-11-25T13:08:38Z`) is byte-identical to before the merge, so pre-existing. `CONTEXT.md` is the only file differing from both parents. Contribution over main unchanged at 5 files, 236 insertions, 87 deletions. Sync gate `23 0`. No test suite run: this PR touches no code.
+- **Context Modifications:** Fourth merge into `main` with these PRs open, and the third time all of them re-conflicted at once. Every PR must add lines to `CONTEXT.md` to pass the gate, so every PR writes to the same end-of-file region and each merge re-conflicts the rest -- the cost of the append-only log is serialized merges.
+
+---
