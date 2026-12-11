@@ -54,6 +54,29 @@ def get_venv_python() -> Path:
     return VENV_DIR / "bin" / "python"
 
 
+# Kokoro (speech) installs on these and no others. Newest is not best: the first Python on
+# PATH is often one that PyTorch or Kokoro does not support yet.
+SUPPORTED = [(3, 11), (3, 12), (3, 10)]
+
+
+def python_version(cmd: list) -> tuple | None:
+    try:
+        out = subprocess.run([*cmd, "-c", "import sys; print(*sys.version_info[:2])"],
+                             capture_output=True, text=True, timeout=20)
+        return tuple(map(int, out.stdout.split())) if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def find_python() -> list | None:
+    """A command that runs a Python the engine supports, or None."""
+    for major, minor in SUPPORTED:
+        for cmd in (["py", f"-{major}.{minor}"], [f"python{major}.{minor}"], [sys.executable]):
+            if python_version(cmd) == (major, minor):
+                return cmd
+    return None
+
+
 # ── Step 1: Python version check ──────────────────────────────────────────────
 def check_python() -> bool:
     emit("python_check", "running", "Checking Python version...")
@@ -72,13 +95,22 @@ def check_python() -> bool:
 def create_venv() -> bool:
     venv_python = get_venv_python()
     if venv_python.exists():
-        emit("venv", "skip", "Virtual environment already exists")
-        return True
+        if python_version([str(venv_python)]) in SUPPORTED:
+            emit("venv", "skip", "Virtual environment already exists")
+            return True
+        emit("venv", "running", "Rebuilding the Python environment...",
+             "It was made with a Python the speech engine cannot use")
+
+    base = find_python()
+    if base is None:
+        emit("venv", "error", "Python 3.11 is needed",
+             "Install it from https://python.org/downloads, then try again. Newer versions can stay.")
+        return False
 
     emit("venv", "running", "Creating isolated Python environment...",
          f"Location: {VENV_DIR}")
     VENV_DIR.mkdir(parents=True, exist_ok=True)
-    ok = run_cmd([sys.executable, "-m", "venv", str(VENV_DIR)], "venv")
+    ok = run_cmd([*base, "-m", "venv", "--clear", str(VENV_DIR)], "venv")
     if not ok:
         emit("venv", "error", "Failed to create virtual environment")
         return False
@@ -116,18 +148,16 @@ def install_pytorch(gpu_info: dict) -> bool:
 
     if gpu_info["has_gpu"]:
         emit("pytorch", "running",
-             f"Installing PyTorch with CUDA 12.1 for {gpu_info['name']}...",
+             f"Installing PyTorch with CUDA 12.8 for {gpu_info['name']}...",
              "This may take 5-10 minutes on first run")
         cmd = [
             str(python), "-m", "pip", "install", "--quiet",
-            "torch", "torchvision", "torchaudio",
-            "--index-url", "https://download.pytorch.org/whl/cu121",
+            "torch", "--index-url", "https://download.pytorch.org/whl/cu128",
         ]
     else:
         emit("pytorch", "running", "No NVIDIA GPU detected — installing CPU PyTorch...",
              "Video generation will be slow without a GPU")
-        cmd = [str(python), "-m", "pip", "install", "--quiet",
-               "torch", "torchvision", "torchaudio"]
+        cmd = [str(python), "-m", "pip", "install", "--quiet", "torch"]
 
     ok = run_cmd(cmd, "pytorch")
     if not ok:

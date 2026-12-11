@@ -38,22 +38,32 @@ export function syncEngine(): void {
 
 const isWin = process.platform === 'win32'
 
-export function venvPython(): string {
-  // A checkout may have its own environment; start.bat looks for one that works.
-  if (process.env.AIVS_PYTHON) return process.env.AIVS_PYTHON
-  const venv = join(engineRoot(), 'app', 'runtime', 'python')
-  return isWin ? join(venv, 'Scripts', 'python.exe') : join(venv, 'bin', 'python')
-}
+const pythonIn = (venv: string) =>
+  isWin ? join(venv, 'Scripts', 'python.exe') : join(venv, 'bin', 'python')
 
 /**
- * Setup is needed until the engine could actually start. The interpreter alone proves
- * nothing: a setup that was interrupted leaves one behind with no packages in it.
+ * Whether the engine could start on this environment. The interpreter alone proves nothing:
+ * a setup that was interrupted leaves one behind with no packages in it.
  */
-export function needsSetup(): boolean {
-  if (!existsSync(venvPython())) return true
-  if (process.env.AIVS_PYTHON) return false  // start.bat has already tried it
-  const venv = join(engineRoot(), 'app', 'runtime', 'python')
-  if (isWin) return !existsSync(join(venv, 'Lib', 'site-packages', 'fastapi'))
+function isReady(venv: string): boolean {
+  if (!existsSync(pythonIn(venv))) return false
+  if (isWin) return existsSync(join(venv, 'Lib', 'site-packages', 'fastapi'))
   const lib = join(venv, 'lib')
-  return !existsSync(lib) || !readdirSync(lib).some((d) => existsSync(join(lib, d, 'site-packages', 'fastapi')))
+  return existsSync(lib) && readdirSync(lib).some((d) => existsSync(join(lib, d, 'site-packages', 'fastapi')))
+}
+
+/** The environment setup builds, or a checkout's own venv311 when that is the one that works. */
+function engineVenv(): string {
+  const built = join(engineRoot(), 'app', 'runtime', 'python')
+  const own = join(engineRoot(), 'venv311')
+  return !isReady(built) && isReady(own) ? own : built
+}
+
+export function venvPython(): string {
+  return process.env.AIVS_PYTHON || pythonIn(engineVenv())
+}
+
+export function needsSetup(): boolean {
+  if (process.env.AIVS_PYTHON) return !existsSync(process.env.AIVS_PYTHON)  // start.bat tried it
+  return !isReady(engineVenv())
 }

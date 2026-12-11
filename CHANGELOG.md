@@ -20,6 +20,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Batch and long-form jobs showed 0% throughout, and new scenes needed a reload to appear.
 - Lowering the number of scenes was ignored, and a double click queued a render twice.
 - Without Ollama, a skill's `{narration_chunk}` marker reached the models as literal text.
+- First-run setup used the newest Python on the system, which the speech engine may not
+  support, and could not recover on **Try again**. It now finds 3.10, 3.11 or 3.12.
+- The app ran setup despite a working `venv311` unless opened through `start.bat`.
 - First-run setup downloaded Wan2.1, which the app cannot use. It now gets Wan2.2.
 
 ### Performance
