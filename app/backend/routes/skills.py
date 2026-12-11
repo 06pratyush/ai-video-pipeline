@@ -13,7 +13,7 @@ def list_skills():
     skills = []
     for f in sorted(SKILLS_DIR.glob("*.json")):
         try:
-            data = json.loads(f.read_text())
+            data = json.loads(f.read_text(encoding="utf-8"))
             skills.append(data)
         except Exception:
             pass
@@ -25,7 +25,7 @@ def get_skill(skill_id: str):
     path = SKILLS_DIR / f"{skill_id}.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found")
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @router.post("/")

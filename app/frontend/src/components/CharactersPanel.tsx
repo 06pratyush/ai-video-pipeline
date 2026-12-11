@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useActiveProject, useProjectStore } from '@/stores/projectStore'
 import { Character } from '@/api/backend'
+import Icon from './Icon'
 
 /**
  * Who recurs in this film, and who is in each shot.
@@ -29,13 +30,7 @@ export default function CharactersPanel() {
     if (project) fetchScenes(project.id)
   }, [project?.id])
 
-  if (!project) {
-    return (
-      <div className="flex items-center justify-center h-full text-text-disabled text-sm">
-        No project selected.
-      </div>
-    )
-  }
+  if (!project) return null
 
   const characters = project.characters ?? {}
   const keys = Object.keys(characters)
@@ -100,29 +95,23 @@ export default function CharactersPanel() {
   }
 
   return (
-    <div className="flex flex-col gap-5 p-5 overflow-y-auto h-full">
-      <div className="card">
-        <h3 className="text-xs font-medium text-text-secondary uppercase tracking-wider mb-1">
-          Characters
-        </h3>
-        <p className="text-xs text-text-muted mb-3">
+    <div className="px-8 py-6 overflow-y-auto h-full flex flex-col gap-6">
+      <section aria-label="Characters" className="card shrink-0">
+        <h2 className="card-title">Characters</h2>
+        <p className="text-[13px] text-text-secondary max-w-[72ch] mt-1 mb-4">
           Anyone who appears in more than one shot. Each gets a character sheet drawn once,
           and every scene they are cast in is composed from it. With no characters declared,
           each scene is drawn independently and faces drift between shots.
         </p>
 
-        {keys.length === 0 && (
-          <p className="text-xs text-text-disabled mb-3">None yet.</p>
-        )}
-
         <div className="flex flex-col gap-3">
           {keys.map((key) => (
             <div key={key} className="flex items-start gap-3">
-              <span className="text-sm text-accent font-mono shrink-0 w-24 truncate" title={key}>
-                {key}
+              <span className="badge-info font-mono shrink-0 max-w-[120px] mt-2" title={key}>
+                <Icon name="cast" size={12} /><span className="truncate">{key}</span>
               </span>
               <textarea
-                className="input flex-1 text-sm min-h-[3.5rem]"
+                className="input flex-1 min-h-[3.5rem]"
                 defaultValue={characters[key].description}
                 onBlur={(e) => {
                   if (e.target.value.trim() &&
@@ -132,85 +121,60 @@ export default function CharactersPanel() {
                 }}
                 aria-label={`Description of ${key}`}
               />
-              <button
-                className="text-xs text-text-muted hover:text-error shrink-0 mt-1"
-                onClick={() => remove(key)}
-                disabled={busy}
-              >
-                Remove
-              </button>
+              <button className="icon-btn icon-btn-danger mt-1" aria-label={`Remove ${key}`}
+                onClick={() => remove(key)} disabled={busy}><Icon name="trash" /></button>
             </div>
           ))}
         </div>
 
-        <div className="flex items-start gap-2 mt-4 pt-3 border-t border-border-subtle">
-          <input
-            className="input text-sm w-28 shrink-0 font-mono"
-            placeholder="name"
-            value={newKey}
-            onChange={(e) => setNewKey(e.target.value)}
-            aria-label="Character name"
-          />
-          <input
-            className="input text-sm flex-1"
-            placeholder="an old man with a white beard, brown robe, rope belt"
-            value={newDescription}
-            onChange={(e) => setNewDescription(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') add() }}
-            aria-label="Character description"
-          />
-          <button className="btn-primary text-sm shrink-0" onClick={add} disabled={busy}>
-            Add
-          </button>
+        <div className={`flex items-center gap-2 ${keys.length ? 'mt-4 pt-4 border-t border-border-subtle' : ''}`}>
+          <input className="input h-10 !w-36 shrink-0 font-mono" placeholder="name" value={newKey}
+            onChange={(e) => setNewKey(e.target.value)} aria-label="Character name" />
+          <input className="input h-10 flex-1" placeholder="an old man with a white beard, brown robe, rope belt"
+            value={newDescription} onChange={(e) => setNewDescription(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') add() }} aria-label="Character description" />
+          <button className="btn-primary" onClick={add} disabled={busy}><Icon name="plus" />Add</button>
         </div>
-        {error && <p className="text-xs text-error mt-2">{error}</p>}
-      </div>
+        {error && <p role="alert" className="text-xs text-error mt-2">{error}</p>}
+      </section>
 
       {keys.length > 0 && (
-        <div className="card">
-          <h3 className="text-xs font-medium text-text-secondary uppercase tracking-wider mb-1">
-            Who is in each shot
-          </h3>
-          <p className="text-xs text-text-muted mb-3">
+        <section aria-label="Who is in each shot" className="card shrink-0">
+          <h2 className="card-title">Who is in each shot</h2>
+          <p className="text-[13px] text-text-secondary max-w-[72ch] mt-1 mb-4">
             Casting two or three characters in one scene puts their sheets side by side in a
             single reference, with the prompt naming each by position so the model keeps them
             apart. A scene with nobody cast is drawn on its own.
           </p>
           {rows.length === 0 && (
-            <p className="text-xs text-text-disabled">
-              No scenes yet — they appear once a render has generated the shot list.
-            </p>
+            <p className="text-text-secondary">No scenes yet. They appear once a render has made the shot list.</p>
           )}
-          <div className="flex flex-col gap-2">
+          <div className="flex flex-col divide-y divide-border-subtle">
             {rows.map((scene) => {
               const cast = scene.cast ?? []
               return (
-                <div key={scene.id} className="flex items-start gap-3">
-                  <span className="text-xs text-text-muted font-mono shrink-0 w-8 mt-1">
+                <div key={scene.id} className="flex items-start gap-3 py-2.5">
+                  <span className="font-mono text-xs text-text-secondary shrink-0 w-6 mt-0.5">
                     {String(scene.index + 1).padStart(2, '0')}
                   </span>
                   <div className="flex-1 min-w-0">
-                    <p className="text-xs text-text-secondary truncate" title={scene.prompt ?? ''}>
+                    <p className="text-[13px] truncate" title={scene.prompt ?? ''}>
                       {scene.prompt || '(no prompt yet)'}
                     </p>
-                    <div className="flex flex-wrap gap-1.5 mt-1">
-                      {keys.map((key) => (
-                        <button
-                          key={key}
-                          onClick={() => toggleCast(scene.id, cast, key)}
-                          aria-pressed={cast.includes(key)}
-                          className={`text-xs px-1.5 py-0.5 rounded border transition-colors
-                            ${cast.includes(key)
-                              ? 'border-accent text-accent bg-accent/10'
-                              : 'border-border-subtle text-text-muted hover:border-border-base'}`}
-                        >
-                          {key}
-                        </button>
-                      ))}
+                    <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                      {keys.map((key) => {
+                        const on = cast.includes(key)
+                        return (
+                          <button key={key} onClick={() => toggleCast(scene.id, cast, key)} aria-pressed={on}
+                            className={`badge font-mono border transition-colors ${on
+                              ? 'border-accent bg-accent-soft text-text-primary'
+                              : 'border-border-subtle text-text-secondary hover:border-border-strong'}`}>
+                            {on && <Icon name="check" size={12} />}{key}
+                          </button>
+                        )
+                      })}
                       {cast.length > 3 && (
-                        <span className="text-xs text-text-disabled">
-                          only the first three reach the reference
-                        </span>
+                        <span className="text-xs text-warning">only the first three reach the reference</span>
                       )}
                     </div>
                   </div>
@@ -218,7 +182,7 @@ export default function CharactersPanel() {
               )
             })}
           </div>
-        </div>
+        </section>
       )}
     </div>
   )

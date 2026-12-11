@@ -4,7 +4,15 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:7860 ws://localhost:7860;" />
+      content="default-src 'self'; img-src 'self' data:; font-src 'self' data:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://localhost:7860 ws://localhost:7860;" />
+    <link rel="icon" type="image/svg+xml" href="/src/assets/mark.svg" />
+    <script>
+      // Before first paint, so a saved light theme does not flash dark.
+      try {
+        document.documentElement.dataset.theme = localStorage.getItem('avs_theme') ||
+          (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark')
+      } catch { document.documentElement.dataset.theme = 'dark' }
+    </script>
     <title>AI Video Studio</title>
   </head>
   <body>

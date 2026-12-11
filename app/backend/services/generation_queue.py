@@ -586,6 +586,6 @@ def _load_skill(skill_id: str) -> dict | None:
     skill_file = Path("app/skills") / f"{skill_id}.json"
     if skill_file.exists():
         import json
-        with open(skill_file) as f:
+        with open(skill_file, encoding="utf-8") as f:
             return json.load(f)
     return None

@@ -6,7 +6,8 @@ import requests
 import shutil
 from pathlib import Path
 
-COMFYUI_URL = "http://localhost:8188"
+# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
+COMFYUI_URL = "http://127.0.0.1:8188"
 _process: subprocess.Popen | None = None
 _comfyui_path: str | None = None
 
@@ -28,7 +29,7 @@ def find_comfyui() -> str | None:
 
 def is_running() -> bool:
     try:
-        return requests.get(f"{COMFYUI_URL}/system_stats", timeout=3).status_code == 200
+        return requests.get(f"{COMFYUI_URL}/system_stats", timeout=(0.5, 3)).status_code == 200
     except Exception:
         return False
 

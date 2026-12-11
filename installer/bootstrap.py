@@ -515,6 +515,11 @@ def install_frontend() -> bool:
     frontend_dir = ROOT / "app" / "frontend"
     node_modules = frontend_dir / "node_modules"
 
+    # An installed copy already has its interface built in; only a checkout has one to build.
+    if not (frontend_dir / "package.json").exists():
+        emit("frontend", "skip", "Built in")
+        return True
+
     if node_modules.exists() and (node_modules / ".package-lock.json").exists():
         emit("frontend", "skip", "Frontend dependencies already installed")
         return True
