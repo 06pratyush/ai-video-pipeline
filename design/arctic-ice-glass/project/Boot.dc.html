@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Boot screen · AI Video Studio</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#2670AD}a:hover{color:#1F5F96}
+button{font-family:inherit}
+
+.mk-anim .mk-f1,.mk-anim .mk-f2,.mk-anim .mk-f3{transform-box:view-box;transform-origin:24px 24px;animation:mkFacet 2.4s cubic-bezier(.2,.7,.2,1) infinite}
+.mk-anim .mk-f2{animation-delay:.18s}.mk-anim .mk-f3{animation-delay:.36s}
+.mk-anim .mk-shine{animation:mkShine 2.4s ease-in-out infinite}
+@keyframes mkFacet{0%{opacity:0;transform:scale(.55) rotate(-8deg)}22%{opacity:1;transform:scale(1) rotate(0)}82%{opacity:1;transform:scale(1)}100%{opacity:0;transform:scale(.92)}}
+@keyframes mkShine{0%,40%{transform:skewX(-20deg) translateX(-14px)}70%,100%{transform:skewX(-20deg) translateX(52px)}}
+.mk-mini path{animation:mkMini 1.2s ease-in-out infinite}
+.mk-mini .mk-m2{animation-delay:.2s}.mk-mini .mk-m3{animation-delay:.4s}
+@keyframes mkMini{0%,100%{opacity:.25}40%{opacity:1}}
+.glow{animation:glow 2.4s ease-in-out infinite}
+@keyframes glow{0%,100%{opacity:.35;transform:scale(.92)}50%{opacity:.8;transform:scale(1.05)}}
+.bar{animation:bar 2.4s ease-in-out infinite}
+@keyframes bar{0%{transform:translateX(-100%)}100%{transform:translateX(250%)}}
+@media (prefers-reduced-motion: reduce){.mk-anim *,.mk-mini *,.glow,.bar{animation:none!important}.mk-anim .mk-f1,.mk-anim .mk-f2,.mk-anim .mk-f3,.mk-mini path{opacity:1!important;transform:none!important}}
+
+</style>
+</helmet>
+<div style="width: 100%; min-height: 900px; position: relative; overflow: hidden; display: flex; align-items: center; justify-content: center; background: radial-gradient(90% 70% at 50% 38%, #1F4A75 0%, #13233A 45%, #101722 80%); color: #F2F7FC; font-family: 'Geist', Inter, system-ui, sans-serif; font-size: 14px; line-height: 1.5">
+<div aria-hidden="true" style="position: absolute; right: -180px; top: -200px; width: 720px; height: 720px; border-radius: 50%; border: 36px solid rgba(185,221,247,0.06); transform: rotate(-24deg) scaleX(1.6)"></div>
+<div aria-hidden="true" style="position: absolute; left: -240px; bottom: -320px; width: 760px; height: 760px; border-radius: 50%; border: 24px solid rgba(185,221,247,0.05); transform: rotate(30deg) scaleX(1.7)"></div>
+<div role="status" aria-live="polite" style="position: relative; width: 380px; max-width: 100%; display: flex; flex-direction: column; align-items: center; gap: 28px; padding: 24px">
+<span style="position: relative; display: grid; place-items: center; width: 160px; height: 160px"><span class="glow" style="position: absolute; inset: 0; border-radius: 50%; background: radial-gradient(circle, rgba(120,189,242,0.42), transparent 68%)"></span><svg width="112" height="112" viewBox="0 0 48 48" role="img" aria-label="AI Video Studio" class="mk-anim">
+<defs><linearGradient id="bgBOOT" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#172B42"/><stop offset="0.6" stop-color="#1F4A75"/><stop offset="1" stop-color="#2670AD"/></linearGradient>
+<clipPath id="cpBOOT"><path d="M18 13 37 24 18 35z"/></clipPath></defs>
+<rect x="2" y="2" width="44" height="44" rx="12" fill="url(#bgBOOT)"/><rect x="2.5" y="2.5" width="43" height="43" rx="11.5" fill="none" stroke="rgba(255,255,255,0.18)"/><g class="mk-tile"></g>
+<path d="M18 13 37 24 24.33 24z" fill="#B9DDF7" class="mk-f1"/>
+<path d="M37 24 18 35 24.33 24z" fill="#78BDF2" class="mk-f2"/>
+<path d="M18 35 18 13 24.33 24z" fill="#E5F2FC" class="mk-f3"/>
+<g clip-path="url(#cpBOOT)"><rect x="0" y="6" width="8" height="40" fill="rgba(255,255,255,0.75)" transform="skewX(-20)" class="mk-shine"/></g>
+</svg></span>
+<div style="display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center"><h1 style="margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.01em">AI Video Studio</h1><p style="margin: 0; color: #A8B9C9">Getting your local models ready. Nothing leaves this computer.</p></div>
+<div style="width: 100%; height: 4px; border-radius: 2px; background: rgba(242,247,252,0.10); overflow: hidden"><div class="bar" style="width: 40%; height: 100%; border-radius: 2px; background: linear-gradient(90deg, transparent, #78BDF2, transparent)"></div></div>
+<ol style="list-style: none; margin: 0; padding: 16px 20px; width: 100%; box-sizing: border-box; border-radius: 16px; background: rgba(25,35,48,0.85); border: 1px solid rgba(242,247,252,0.12); box-shadow: inset 0 1px 0 rgba(242,247,252,0.08)"><li style="display: flex; align-items: center; gap: 12px; height: 32px"><span style="width: 16px; display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5FD39A" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span><span style="flex: 1; color: #A8B9C9; font-weight: 400">GPU found</span><span style="font-size: 12px; color: #8CA0B3">RTX 4060 Laptop · 8 GB</span></li><li style="display: flex; align-items: center; gap: 12px; height: 32px"><span style="width: 16px; display: grid; place-items: center"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5FD39A" stroke-width="2.5" stroke-linecap="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg></span><span style="flex: 1; color: #A8B9C9; font-weight: 400">Ollama started</span><span style="font-size: 12px; color: #8CA0B3">gemma3:4b ready</span></li><li style="display: flex; align-items: center; gap: 12px; height: 32px"><span style="width: 16px; display: grid; place-items: center"><svg width="16" height="16" viewBox="13 9 28 30" aria-hidden="true" class="mk-mini">
+<path d="M18 13 37 24 24.33 24z" fill="#78BDF2" class="mk-m1"/><path d="M37 24 18 35 24.33 24z" fill="#2670AD" class="mk-m2"/><path d="M18 35 18 13 24.33 24z" fill="#B9DDF7" class="mk-m3"/></svg></span><span style="flex: 1; color: #F2F7FC; font-weight: 500">Starting ComfyUI</span><span style="font-size: 12px; color: #8CA0B3">Loading custom nodes</span></li><li style="display: flex; align-items: center; gap: 12px; height: 32px"><span style="width: 16px; display: grid; place-items: center"><span style="width: 8px; height: 8px; margin: 4px; border-radius: 50%; border: 1.5px solid #8CA0B3"></span></span><span style="flex: 1; color: #8CA0B3; font-weight: 400">Kokoro voice</span><span style="font-size: 12px; color: #8CA0B3">Waiting</span></li></ol>
+<span style="font-family: 'Geist Mono', monospace; font-size: 12px; color: #8CA0B3">v2.1.0 · step 3 of 4</span>
+</div></div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>
