@@ -3,7 +3,7 @@ import { api, LongFormPreview, RenderOpts } from '@/api/backend'
 import { useProjectStore } from '@/stores/projectStore'
 import { useModelStore } from '@/stores/modelStore'
 import Modal from './Modal'
-import QualityChips, { QualityKey } from './QualityChips'
+import QualityChips, { QualityKey, skillQuality } from './QualityChips'
 
 const VOICES = [
   'af_sarah', 'af_bella', 'af_heart', 'af_nicole',
@@ -38,6 +38,12 @@ export default function LongFormModal({ onClose }: { onClose: () => void }) {
     }, 400)
     return () => clearTimeout(t)
   }, [script, chunkWords])
+
+  // The chips show what will happen, so they start from what the skill asks for.
+  const pickSkill = (id: string) => {
+    setSkillId(id)
+    setOpts((o) => ({ ...o, ...skillQuality(skills.find((s) => s.id === id)) }))
+  }
 
   const toggle = (key: QualityKey) =>
     setOpts((o) => ({ ...o, [key]: !o[key] }))
@@ -125,7 +131,7 @@ export default function LongFormModal({ onClose }: { onClose: () => void }) {
             </select>
           </label>
           <label className="field-label flex flex-col gap-1">Skill
-            <select className="input" value={skillId} onChange={(e) => setSkillId(e.target.value)}>
+            <select className="input" value={skillId} onChange={(e) => pickSkill(e.target.value)}>
               <option value="">None</option>
               {skills.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
             </select>

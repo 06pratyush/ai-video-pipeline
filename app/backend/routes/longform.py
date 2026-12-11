@@ -4,9 +4,9 @@ from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional
 import uuid
-from pathlib import Path
 
 from app.backend.db import get_db
+from app.backend.services.paths import project_dir
 from app.backend.models.project import Project
 from app.backend.services import generation_queue, long_form_chunker
 
@@ -72,7 +72,7 @@ def create_long_form(req: CreateRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(project)
 
-        Path(f"app/projects/{project.id}").mkdir(parents=True, exist_ok=True)
+        project_dir(project.id)
         queue_id = generation_queue.enqueue(project.id, opts_dict)
 
         created.append({

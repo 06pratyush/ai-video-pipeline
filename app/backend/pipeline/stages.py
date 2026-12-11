@@ -6,14 +6,16 @@ things: a :class:`Workspace` (where files go) and :class:`Hooks` (what to call a
 happens). Everything else arrives as a :class:`~app.backend.pipeline.render_spec.RenderSpec`.
 
 Resumability is by file existence, as it has always been, plus a small JSON sidecar beside
-each keyframe recording what it was made from. Bare existence is not enough once a scene's
-cast can change: adding a second character to a scene must redraw its keyframe, and without
-the sidecar the old one-character picture would be silently reused.
+each keyframe and clip recording what it was made from. Bare existence is not enough once
+the inputs can change: without the sidecar, an edited script comes out as new narration
+over the previous script's pictures.
 """
 from __future__ import annotations
 
+import hashlib
 import json
-from dataclasses import dataclass, field
+import shutil
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Callable, Collection, Mapping, Sequence
 
@@ -60,11 +62,17 @@ class Workspace:
     def clip(self, i: int) -> Path:
         return self.root / "clips" / f"{i:02d}.mp4"
 
+    def clip_meta(self, i: int) -> Path:
+        return self.root / "clips" / f"{i:02d}.json"
+
     def clip_raw(self) -> Path:
         return self.root / "clips" / "raw"
 
     def smooth(self, i: int) -> Path:
         return self.root / "smooth" / f"{i:02d}.mp4"
+
+    def smooth_meta(self, i: int) -> Path:
+        return self.root / "smooth" / f"{i:02d}.json"
 
     def audio(self, i: int) -> Path:
         return self.root / "audio" / f"{i:02d}.wav"
@@ -81,6 +89,8 @@ class Hooks:
     progress: Callable[[str, float, str], None] = lambda stage, fraction, message: None
     cancelled: Callable[[], bool] = lambda: False
     on_artifact: Callable[[str, int, Path], None] = lambda kind, index, path: None
+    # A finished clip made from exactly these inputs, if the surface happens to have one.
+    cached_clip: Callable[[dict], Path | None] = lambda fingerprint: None
     # Warnings get their own channel because the two surfaces owe them different things.
     # On the command line a warning is a log line and that is enough, the operator is
     # watching the terminal. In the app, `log` goes to the daemon's stdout where nobody
@@ -159,6 +169,20 @@ def _is_stale(meta_path: Path, fingerprint: dict) -> bool:
         return True  # no sidecar (or an unreadable one) means we cannot vouch for the file
 
 
+def _digest(path: Path | None) -> str | None:
+    """By content, not by mtime: a keyframe redrawn identically must not cost a clip."""
+    return hashlib.sha256(path.read_bytes()).hexdigest() if path else None
+
+
+def _current(dest: Path, meta: Path, fingerprint: dict, trust_unrecorded: bool) -> bool:
+    """Is the file at ``dest`` already what these inputs would produce?"""
+    if not dest.exists():
+        return False
+    if trust_unrecorded and not meta.exists():
+        return True
+    return not _is_stale(meta, fingerprint)
+
+
 def reference_keys(spec: RenderSpec, scene: SceneSpec, engine: str) -> tuple[str, ...]:
     """Which characters' sheets go into this scene's keyframe, in order."""
     if image_client.MAX_REFS.get(engine, 0) < 1:
@@ -181,7 +205,9 @@ def ensure_sheets(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
     for key, char in spec.characters.items():
         dest = ws.sheet(key)
         out[key] = dest
-        if dest.exists() and not (only and key in only):
+        prompt, meta = render_spec.sheet_prompt(char, spec.style), dest.with_suffix(".json")
+        fingerprint = _fingerprint("schnell", prompt, char.seed, (768, 1344), [])
+        if _current(dest, meta, fingerprint, True) and not (only and key in only):
             continue
         hooks.check()
         if client is None:
@@ -189,8 +215,8 @@ def ensure_sheets(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
             client = image_client.ImageClient("schnell", spec.backend.comfyui_url,
                                               session(spec))
         hooks.progress("refs", 0.0, f"Drawing the character sheet for {key}...")
-        client.generate(render_spec.sheet_prompt(char, spec.style), dest, 768, 1344,
-                        seed=char.seed)
+        client.generate(prompt, dest, 768, 1344, seed=char.seed)
+        meta.write_text(json.dumps(fingerprint, indent=1), encoding="utf-8")
         hooks.log(f"  ref {key}: {dest.name}")
         hooks.on_artifact("sheet", 0, dest)
     return out
@@ -217,7 +243,8 @@ def _sheet_for_scene(spec: RenderSpec, ws: Workspace, keys: Sequence[str],
     if len(have) == 1:
         return Path(sheets[have[0]]), tuple(have)
     dest = ws.stitch(have)
-    if not dest.exists():
+    newest = max(Path(sheets[k]).stat().st_mtime for k in have)
+    if not dest.exists() or dest.stat().st_mtime < newest:
         hooks.log(f"  sheet {'+'.join(have)}: stitching {len(have)} characters")
         ffmpeg_tools.stitch_horizontal([sheets[k] for k in have], dest)
     return dest, tuple(have)
@@ -296,8 +323,14 @@ def ensure_keyframes(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
 def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                  keyframes: Mapping[int, Path] | None = None,
                  durations: Sequence[float] | None = None,
-                 only: Collection[int] | None = None) -> dict[int, Path]:
-    """Animate each keyframe into a clip just long enough for its narration line."""
+                 only: Collection[int] | None = None, keep: Collection[int] = (),
+                 trust_unrecorded: bool = True) -> dict[int, Path]:
+    """Animate each keyframe into a clip just long enough for its narration line.
+
+    ``keep`` names scenes whose existing clip stays whatever has changed (locked ones).
+    ``trust_unrecorded`` decides about a clip with no sidecar: on the command line that is
+    one someone put there by hand from a sweep, and it stays.
+    """
     from app.backend.pipeline import wan_client
     from app.backend.pipeline.wan_client import WanVideoClient, frames_for_seconds
     ws.mkdirs()
@@ -308,24 +341,17 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
 
     for sc in spec.scenes:
         dest = ws.clip(sc.index)
-        if not wanted(sc.index, dest, only):
+        if (only and sc.index not in only) or (sc.index in keep and dest.exists()):
             out[sc.index] = dest
             continue
-        hooks.check()
 
+        prev = ws.clip(sc.index - 1) if sc.continue_from_prev and sc.index > 1 else None
+        if prev is not None and not prev.exists():
+            prev = None
         start: Path | None = None
-        if sc.continue_from_prev and sc.index > 1 and ws.clip(sc.index - 1).exists():
-            start = ffmpeg_tools.last_frame(ws.clip(sc.index - 1),
-                                            ws.root / "keyframes" / f"{sc.index:02d}_from_prev.png")
-        if start is None:
-            candidate = keyframes.get(sc.index) or ws.keyframe(sc.index)
-            start = candidate if Path(candidate).exists() else None
-
-        wan = wans.get(wan_client.DEFAULT_WORKFLOW)
-        if wan is None:
-            connect(spec)
-            wan = wans[wan_client.DEFAULT_WORKFLOW] = WanVideoClient(
-                wan_client.DEFAULT_WORKFLOW, spec.backend.comfyui_url, session(spec))
+        if prev is None:
+            candidate = Path(keyframes.get(sc.index) or ws.keyframe(sc.index))
+            start = candidate if candidate.exists() else None
 
         line = durations[sc.index - 1] if durations and len(durations) >= sc.index else 3.0
         # A scene the next one cuts into needs no dissolve tail, so it renders shorter:
@@ -333,7 +359,40 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
         seconds = min(line + PAD_S + render_spec.clip_tail(sc, XFADE_S),
                       spec.clip.max_seconds)
         frames = frames_for_seconds(seconds)
-        prompt = render_spec.clip_prompt(sc, spec, has_start_image=start is not None)
+        prompt = render_spec.clip_prompt(sc, spec, has_start_image=bool(start or prev))
+
+        settings = asdict(spec.clip)
+        del settings["max_seconds"]  # already counted in frames
+        fingerprint = {"workflow": wan_client.DEFAULT_WORKFLOW, "prompt": prompt,
+                       "seed": sc.clip_seed, "frames": frames, "size": [width, height],
+                       "start": _digest(start or prev), "settings": settings}
+        meta = ws.clip_meta(sc.index)
+        if not only and _current(dest, meta, fingerprint, trust_unrecorded):
+            out[sc.index] = dest
+            continue
+        hooks.check()
+
+        def done(note: str) -> None:
+            meta.write_text(json.dumps(fingerprint, indent=1), encoding="utf-8")
+            ws.smooth(sc.index).unlink(missing_ok=True)  # stale the moment the clip changes
+            hooks.log(f"  clip {sc.index:02d}: {note}")
+            hooks.on_artifact("clip", sc.index, dest)
+            out[sc.index] = dest
+
+        cached = None if only else hooks.cached_clip(fingerprint)
+        if cached and Path(cached) != dest:
+            shutil.copy2(cached, dest)
+            done("from the cache")
+            continue
+
+        if prev is not None:
+            start = ffmpeg_tools.last_frame(
+                prev, ws.root / "keyframes" / f"{sc.index:02d}_from_prev.png")
+        wan = wans.get(wan_client.DEFAULT_WORKFLOW)
+        if wan is None:
+            connect(spec)
+            wan = wans[wan_client.DEFAULT_WORKFLOW] = WanVideoClient(
+                wan_client.DEFAULT_WORKFLOW, spec.backend.comfyui_url, session(spec))
 
         hooks.progress("clips", (sc.index - 1) / max(len(spec.scenes), 1),
                        f"Generating scene {sc.index}/{len(spec.scenes)}...")
@@ -342,16 +401,13 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
                             seed=sc.clip_seed, start_image=str(start) if start else None,
                             settings=spec.clip)
         Path(path).replace(dest)
-        ws.smooth(sc.index).unlink(missing_ok=True)  # stale the moment the clip changes
-        hooks.log(f"  clip {sc.index:02d}: {frames} frames"
-                  f"{' from keyframe' if start else ' from text'}")
-        hooks.on_artifact("clip", sc.index, dest)
-        out[sc.index] = dest
+        done(f"{frames} frames{' from keyframe' if start else ' from text'}")
     return out
 
 
 def ensure_smooth(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
-                  *, only: Collection[int] | None = None) -> dict[int, Path]:
+                  *, only: Collection[int] | None = None,
+                  trust_unrecorded: bool = True) -> dict[int, Path]:
     """RIFE each clip to 48 fps, optionally sharpening with Real-ESRGAN on the way."""
     if not spec.smooth:
         return {}
@@ -363,7 +419,9 @@ def ensure_smooth(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
         src, dest = ws.clip(sc.index), ws.smooth(sc.index)
         if not src.exists():
             continue
-        if not wanted(sc.index, dest, only):
+        meta, fingerprint = ws.smooth_meta(sc.index), {"upscale": spec.upscale}
+        if (sc.index not in only if only
+                else _current(dest, meta, fingerprint, trust_unrecorded)):
             out[sc.index] = dest
             continue
         hooks.check()
@@ -373,6 +431,7 @@ def ensure_smooth(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS,
         hooks.progress("smooth", (sc.index - 1) / max(len(spec.scenes), 1),
                        f"Smoothing clip {sc.index}/{len(spec.scenes)} to 48 fps...")
         smoother.smooth(src, dest, src_fps=24.0, upscale=spec.upscale)
+        meta.write_text(json.dumps(fingerprint), encoding="utf-8")
         hooks.log(f"  smooth {sc.index:02d}: 48 fps{' + ESRGAN x2' if spec.upscale else ''}")
         hooks.on_artifact("smooth", sc.index, dest)
         out[sc.index] = dest

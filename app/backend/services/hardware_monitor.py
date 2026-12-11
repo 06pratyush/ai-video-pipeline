@@ -38,7 +38,8 @@ def detect_hardware() -> HardwareInfo:
             capture_output=True, text=True, timeout=5,
         )
         if result.returncode == 0:
-            parts = [p.strip() for p in result.stdout.strip().split(",")]
+            # One line per GPU; the first is the one that renders.
+            parts = [p.strip() for p in result.stdout.strip().splitlines()[0].split(",")]
             if len(parts) >= 3:
                 info.gpu_name = parts[0]
                 info.vram_total_mb = int(parts[1])
@@ -52,19 +53,6 @@ def detect_hardware() -> HardwareInfo:
                     info.vram_tier = "mid"
                 else:
                     info.vram_tier = "low"
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.SubprocessError, ValueError, IndexError):
         pass
     return info
-
-
-def get_free_vram_mb() -> int:
-    try:
-        result = subprocess.run(
-            ["nvidia-smi", "--query-gpu=memory.free", "--format=csv,noheader,nounits"],
-            capture_output=True, text=True, timeout=5,
-        )
-        if result.returncode == 0:
-            return int(result.stdout.strip())
-    except Exception:
-        pass
-    return 0
