@@ -21,7 +21,6 @@ app/backend/db.sqlite
 
 # Legacy SD1.5 workflow (machine specific). The v2 workflows in app/workflows/ name models
 # by file name only, so they are portable and tracked.
-wan_workflow_api.json
 
 # Environment variables
 .env
