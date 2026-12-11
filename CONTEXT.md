@@ -628,3 +628,14 @@
 - **Context Modifications:** `PYTHON_URL` and `PYTHON_SHA256` change together. The three supported versions are listed in `bootstrap.py`, `main.ts` and `installer.nsh`. The installer is still unsigned, so SmartScreen warns.
 
 ---
+- **Timestamp:** 2026-12-11T19:23:38Z
+- **Trigger Event:** User request: make the README's Linux download names match the v2.3.0 release.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `README.md` (Install section)
+- **Intent:** The README listed `x64` for both Linux files; electron-builder names them `x86_64.AppImage` and `amd64.deb`.
+- **Bugs Discovered:** None beyond the wrong names.
+- **Fixes Applied:** The two filenames now match the published release assets.
+- **Verification:** Compared against the asset list of release v2.3.0 on GitHub.
+- **Context Modifications:** None.
+
+---
