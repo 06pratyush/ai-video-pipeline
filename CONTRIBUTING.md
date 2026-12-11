@@ -41,12 +41,11 @@ You do not need to write Python to be useful here. Roughly easiest first:
 | **Report a bug** | None — just a reproduction | [New issue](https://github.com/06pratyush/ai-video-pipeline/issues/new/choose) |
 | **Improve the docs** | Writing | `README.md`, this file |
 | **Add a Skill** (style preset) | JSON only | `app/skills/` — see [Adding a Skill](#adding-a-skill) |
-| **Add a colour grade** | FFmpeg filters | `pipeline/ffmpeg_merger.py` |
-| **Add a voice or music mood** | Python, small | `pipeline/kokoro_tts.py`, `pipeline/musicgen_client.py` |
+| **Add a colour grade** | FFmpeg filters | `POST_FILTERS` in `pipeline/edit.py` |
+| **Add a voice or music mood** | Python, small | the voice lists in `app/frontend/src`, `MOOD_TAGS` in `pipeline/music_client.py` |
 | **Write tests** | Python, pytest | `app/backend/tests/` — coverage is a Phase 9 goal |
 | **Add a pipeline module** | Python + the tool | `app/backend/pipeline/` — see [Adding a pipeline module](#adding-a-pipeline-module) |
-| **Real-ESRGAN / RIFE nodes** | ComfyUI internals | Replace the FFmpeg fallbacks with native nodes |
-| **AMD ROCm support** | CUDA/ROCm porting | A working Wan2.1 path for non-NVIDIA GPUs |
+| **AMD ROCm support** | CUDA/ROCm porting | A working Wan2.2 path for non-NVIDIA GPUs |
 
 Issues labelled [`good first issue`](https://github.com/06pratyush/ai-video-pipeline/labels/good%20first%20issue)
 are scoped so you do not need to understand the whole pipeline to finish them.
@@ -139,8 +138,8 @@ Imperative mood, sentence case, no trailing period:
 ```
 Phase 5: Quality layer — subtitles, music, interpolation, upscaling
 
-- whisper_client.py: faster-whisper transcription → SRT
-- musicgen_client.py: mood-to-prompt mapping
+- whisper_client.py: faster-whisper word timings
+- music_client.py: mood-to-prompt mapping
 - ...
 ```
 
@@ -168,7 +167,7 @@ Skills are pure JSON. Create `app/skills/my-skill.json`:
 }
 ```
 
-Available `post_processing` effects (defined in `ffmpeg_merger.py`):
+Available `post_processing` effects (`POST_FILTERS` in `pipeline/edit.py`):
 
 - `color_grade_cinematic` — teal/orange film look
 - `color_grade_documentary` — warm, natural, slight desaturation
@@ -181,7 +180,7 @@ Available `post_processing` effects (defined in `ffmpeg_merger.py`):
 - `film_grain` — heavy noise
 - `film_grain_subtle` — light noise
 
-Available `music_mood` values map to MusicGen prompts in `musicgen_client.py`. Add new ones there if needed.
+Available `music_mood` values map to ACE-Step tags in `music_client.py`. Add new ones there if needed.
 
 Available `voice` IDs (all Kokoro):
 - `af_heart`, `af_bella`, `af_sarah`, `af_nicole` (American female)

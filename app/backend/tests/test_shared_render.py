@@ -1154,6 +1154,17 @@ def test_long_form_splitting_loses_no_words():
             assert got.split() == script.split(), (script[:40], got[:80])
 
 
+def test_a_skill_template_is_filled_in_when_there_is_no_llm():
+    from app.backend.pipeline.gemma_client import narration_prompts
+    for skill in sorted((ROOT / "app" / "skills").glob("*.json")):
+        style = json.loads(skill.read_text(encoding="utf-8"))["prompt_template"]
+        first, second = narration_prompts("A fox runs. It rests.", 2, style)
+        assert first.startswith("A fox runs, "), first
+        assert second.startswith("It rests, "), second
+        assert "{" not in first + second, f"{skill.stem}: a placeholder reached the model"
+    assert narration_prompts("A fox runs.", 1, "ink drawing") == ["A fox runs, ink drawing"]
+
+
 def test_a_remote_render_is_not_limited_by_this_machines_memory():
     from types import SimpleNamespace
     from app.backend.services import vram_manager as V

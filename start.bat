@@ -57,11 +57,11 @@ SET "HAS_NODE=%ERRORLEVEL%"
 
 IF %SETUP_NEEDED%==1 (
     IF %HAS_NODE% NEQ 0 (
-        echo [SETUP] Running headless bootstrap (no Node.js for GUI)...
+        echo [SETUP] Running headless bootstrap, as there is no Node.js for the GUI...
         echo         This may take 10-20 minutes on first run.
         echo.
         python "%ROOT%\installer\bootstrap.py"
-        IF %ERRORLEVEL% NEQ 0 (
+        IF !ERRORLEVEL! NEQ 0 (
             echo.
             echo [ERROR] Setup failed. Check the output above.
             pause

@@ -9,6 +9,9 @@ OLLAMA_URL = "http://127.0.0.1:11434"
 FALLBACK_STYLE = ("cinematic film still, soft natural lighting, slow camera movement, "
                   "rich detail, high quality animation")
 
+# Where a skill's prompt_template wants the narration.
+PLACEHOLDER = "{narration_chunk}"
+
 
 def fit_to_scenes(prompts: list[str], narration: str, num_scenes: int,
                   style: Optional[str] = None) -> list[str]:
@@ -43,7 +46,9 @@ def narration_prompts(narration: str, num_scenes: int, style: Optional[str] = No
     out, last = [], sentences[0]
     for g in groups:
         last = " ".join(g) if g else last  # fewer sentences than scenes: reuse the previous one
-        out.append(f"{last.rstrip('.!?')}, {style or FALLBACK_STYLE}")
+        line, look = last.rstrip(".!?"), style or FALLBACK_STYLE
+        # A skill's template says where the line goes; a plain style simply follows it.
+        out.append(look.replace(PLACEHOLDER, line) if PLACEHOLDER in look else f"{line}, {look}")
     return out
 
 
