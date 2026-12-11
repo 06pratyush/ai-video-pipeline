@@ -275,7 +275,7 @@ def test_per_scene_transitions_cut_without_breaking_the_timeline():
         ins = []
         for length in segs:
             ins += ["-f", "lavfi", "-t", f"{length:.3f}",
-                    "-i", f"testsrc2=s=160x288:r=24"]
+                    "-i", "testsrc2=s=160x288:r=24"]
         r = subprocess.run(["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", graph,
                             "-map", label, "-pix_fmt", "yuv420p", out],
                            capture_output=True, text=True)

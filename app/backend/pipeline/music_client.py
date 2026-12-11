@@ -1,8 +1,6 @@
 """Background music on the GPU with ACE-Step v1 3.5B (Apache-2.0) in ComfyUI.
 
-One instrumental bed per film, as long as the film, from a mood/style prompt. Replaces
-MusicGen as the default: MusicGen's weights are CC-BY-NC (no monetised videos) and
-audiocraft is hard to install on Windows. ``musicgen_client`` remains as a fallback.
+One instrumental bed per film, as long as the film, from a mood/style prompt.
 """
 from __future__ import annotations
 

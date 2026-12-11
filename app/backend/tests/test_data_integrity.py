@@ -14,6 +14,7 @@ from pathlib import Path
 # Point the engine at a temp DB *before* importing anything that builds it.
 _TMP_DB = Path(tempfile.mkdtemp(prefix="aivs_test_")) / "test.sqlite"
 os.environ["AIVS_DB_PATH"] = str(_TMP_DB)
+os.environ["AIVS_PROJECTS_DIR"] = str(_TMP_DB.parent / "projects")
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from app.backend.db import SessionLocal, init_db  # noqa: E402
@@ -169,7 +170,7 @@ def test_characters_and_cast_round_trip_through_the_api():
     from fastapi.testclient import TestClient
     from app.backend.main import app
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:7860") as client:
         made = client.post("/projects/", json={
             "name": "ark", "topic": "flood", "script": "Rain fell. The boat rose."})
         check("project creates", made.status_code == 200, made.text[:160])
@@ -250,7 +251,7 @@ def test_restore_backs_up_current_state():
     finally:
         db.close()
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1:7860") as client:
         resp = client.post(f"/projects/{pid}/versions/{vid}/restore")
         check("restore endpoint succeeds", resp.status_code == 200, f"{resp.status_code} {resp.text[:200]}")
         # A non-200 leaves no body worth inspecting. The early `return`
@@ -279,6 +280,86 @@ def test_restore_backs_up_current_state():
     assert not FAIL, _failures()
 
 
+def test_cancelling_a_queued_job_releases_its_project():
+    """Only the queue row was updated, so the project read "queued" forever and the app
+    never offered Generate again."""
+    db = SessionLocal()
+    try:
+        p = _make_project(db)
+        p.status = "queued"
+        db.commit()
+        pid = p.id
+    finally:
+        db.close()
+    generation_queue.cancel(generation_queue.enqueue(pid))
+
+    # A cancel lands, then the app is closed before the worker unwinds it.
+    db = SessionLocal()
+    try:
+        check("cancelling a queued job frees its project",
+              db.get(Project, pid).status == "cancelled", db.get(Project, pid).status)
+        db.get(Project, pid).status = "running"
+        db.commit()
+    finally:
+        db.close()
+    generation_queue.recover_orphaned_items()
+    db = SessionLocal()
+    try:
+        check("a project with no job left does not stay running",
+              db.get(Project, pid).status == "cancelled", db.get(Project, pid).status)
+    finally:
+        db.close()
+
+    assert not FAIL, _failures()
+
+
+def test_other_websites_cannot_call_the_engine():
+    """CORS was "*", so any page the user visited could start renders and write files."""
+    from fastapi.testclient import TestClient
+    from app.backend.main import app
+
+    client = TestClient(app, base_url="http://127.0.0.1:7860")  # no lifespan: no worker
+    got = {o: client.get("/system/health", headers={"Origin": o} if o else {}).status_code
+           for o in (None, "file://", "http://localhost:5173", "null", "https://evil.example")}
+    check("the app itself is let in", got[None] == got["file://"]
+          == got["http://localhost:5173"] == 200, str(got))
+    check("other origins are refused", got["null"] == got["https://evil.example"] == 403, str(got))
+    check("a rebound hostname is refused",
+          client.get("/system/health", headers={"Host": "evil.example"}).status_code == 400)
+
+    skill = {"name": "x", "voice": "af_sarah", "prompt_template": "x", "aspect_ratio": "16:9"}
+    for bad in ("../../evil", "..\\evil", "a/b", ""):
+        check(f"skill id {bad!r} cannot become a path", bad == "" or client.post(
+            "/skills/import", json={**skill, "id": bad}).status_code == 400)
+    check("nor in a delete", client.delete("/skills/..%5Cevil").status_code in (400, 404))
+
+    assert not FAIL, _failures()
+
+
+def test_a_double_click_queues_one_render():
+    from fastapi.testclient import TestClient
+    from app.backend.main import app
+    db = SessionLocal()
+    try:
+        pid = _make_project(db).id
+    finally:
+        db.close()
+    client = TestClient(app, base_url="http://127.0.0.1:7860")
+    codes = [client.post("/generation/start", json={"project_id": pid}).status_code
+             for _ in range(2)]
+    check("the second click is refused", codes == [200, 409], str(codes))
+    db = SessionLocal()
+    try:
+        items = db.query(QueueItem).filter_by(project_id=pid).all()
+        check("one job was queued", len(items) == 1, str(len(items)))
+        for i in items:
+            generation_queue.cancel(i.id)
+    finally:
+        db.close()
+
+    assert not FAIL, _failures()
+
+
 # These share one database and one PASS/FAIL list, so they run in a written order rather
 # than in whatever order discovery returns. The order is explicit; the *coverage* is not
 # allowed to be -- a test added to this file and forgotten here would silently never run,
@@ -294,6 +375,9 @@ ORDER = [
     "test_project_delete_cascades_versions",
     "test_recover_orphaned_items",
     "test_cancellation_is_observed_across_sessions",
+    "test_cancelling_a_queued_job_releases_its_project",
+    "test_other_websites_cannot_call_the_engine",
+    "test_a_double_click_queues_one_render",
     "test_restore_backs_up_current_state",
 ]
 

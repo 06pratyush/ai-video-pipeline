@@ -1,5 +1,4 @@
 """Discovers and catalogs all installed AI models."""
-import json
 from pathlib import Path
 from dataclasses import dataclass, field, asdict
 from typing import Optional

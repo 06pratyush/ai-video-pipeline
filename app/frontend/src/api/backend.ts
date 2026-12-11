@@ -1,4 +1,7 @@
-const BASE = 'http://localhost:7860'
+// Not "localhost": Windows tries ::1 first and waits for a refusal before 127.0.0.1.
+// index.html's Content-Security-Policy names this address too.
+const HOST = '127.0.0.1:7860'
+const BASE = `http://${HOST}`
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
@@ -103,12 +106,6 @@ export const api = {
     check: () => req<UpdateCheck>('GET', '/updates/check'),
   },
 
-  // ── Voices (cloning) ──────────────────────────────────────────────────────
-  voices: {
-    list:   () => req<{ xtts_available: boolean; voices: VoiceClip[] }>('GET', '/voices/'),
-    delete: (id: string) => req('DELETE', `/voices/${id}`),
-  },
-
   // ── Long-form ─────────────────────────────────────────────────────────────
   longform: {
     preview: (script: string, chunkWords?: number) =>
@@ -151,7 +148,7 @@ export function connectProgressWS(
   onMessage: (msg: ProgressMessage) => void,
   onClose?: () => void,
 ): WebSocket {
-  const ws = new WebSocket(`ws://localhost:7860/generation/ws/${projectId}`)
+  const ws = new WebSocket(`ws://${HOST}/generation/ws/${projectId}`)
   ws.onmessage = (e) => {
     try { onMessage(JSON.parse(e.data)) } catch {}
   }
@@ -164,7 +161,6 @@ export interface SystemStatus {
   hardware: {
     gpu_name: string
     vram_total_gb: number
-    vram_free_mb: number
     vram_tier: string
     cpu_cores: number
     ram_total_gb: number
@@ -397,13 +393,6 @@ export interface UpdateCheck {
     macos_x64?: string
   }
   error?: string
-}
-
-export interface VoiceClip {
-  id: string
-  name: string
-  path: string
-  size_kb: number
 }
 
 export interface LongFormChunk {

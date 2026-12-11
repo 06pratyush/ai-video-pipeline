@@ -3,18 +3,28 @@ import subprocess
 import time
 import requests
 import shutil
-from pathlib import Path
 
-# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
-OLLAMA_URL = "http://127.0.0.1:11434"
+from app.backend.pipeline.gemma_client import OLLAMA_URL
+
 _process: subprocess.Popen | None = None
 
 
-def is_running() -> bool:
+def _tags() -> list[dict] | None:
+    """The installed models, or None when Ollama is not answering."""
     try:
-        return requests.get(f"{OLLAMA_URL}/api/tags", timeout=(0.5, 3)).status_code == 200
-    except Exception:
-        return False
+        resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=(0.5, 3))
+        resp.raise_for_status()
+        return resp.json().get("models", [])
+    except (requests.RequestException, ValueError):
+        return None
+
+
+def is_running() -> bool:
+    return _tags() is not None
+
+
+def list_models() -> list[dict]:
+    return _tags() or []
 
 
 def start() -> bool:
@@ -49,20 +59,11 @@ def stop():
     _process = None
 
 
-def list_models() -> list[dict]:
-    try:
-        resp = requests.get(f"{OLLAMA_URL}/api/tags", timeout=5)
-        resp.raise_for_status()
-        return resp.json().get("models", [])
-    except Exception:
-        return []
-
-
 def status() -> dict:
-    running = is_running()
+    models = _tags()
     return {
-        "running": running,
+        "running": models is not None,
         "url": OLLAMA_URL,
         "managed": _process is not None,
-        "models": list_models() if running else [],
+        "models": models or [],
     }

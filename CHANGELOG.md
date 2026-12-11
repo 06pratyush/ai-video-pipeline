@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ---
 
+## [Unreleased]
+
+### Added
+- **A proper Windows installer**, in the app's own look. It asks whether you want a desktop
+  shortcut, and an upgrade remembers the answer. It can install Python 3.11 when the computer
+  has no suitable version, and warns when the drive is too full for the AI models.
+- Uninstalling offers to delete the downloaded models. Videos, projects and settings are kept.
+
+### Fixed
+- **Generate again reused old clips.** A changed prompt kept the old picture under the new
+  narration. Each clip now remembers what it was made from; locked scenes are always kept.
+- A render that fails part-way picks up where it stopped, and reports the real error.
+- Cancelling a queued render left the project stuck on "queued" with no Generate button.
+- A second render could lose its keyframes, because free GPU memory was read too early.
+- Rendering on a remote ComfyUI always failed.
+- Long-form dropped text: a last sentence with no full stop, and text before a decimal.
+- Turning music or subtitles off had no effect when the skill turned them on.
+- Batch and long-form jobs showed 0% throughout, and new scenes needed a reload to appear.
+- Lowering the number of scenes was ignored, and a double click queued a render twice.
+- Without Ollama, a skill's `{narration_chunk}` marker reached the models as literal text.
+- First-run setup used the newest Python on the system, which the speech engine may not
+  support, and could not recover on **Try again**. It now finds 3.10, 3.11 or 3.12.
+- The app ran setup despite a working `venv311` unless opened through `start.bat`.
+- First-run setup downloaded Wan2.1, which the app cannot use. It now gets Wan2.2.
+
+### Performance
+- **Closing the app on Windows left ComfyUI running** with the GPU still full.
+- `start.bat` started a second engine, and could pick a Python with no packages in it.
+- Hardware is detected once, and checks pause while the window is hidden.
+- Whisper leaves the GPU when done, and a render's temporary files are deleted.
+
+### Security
+- Web pages you visit can no longer call the engine, and a skill's name can no longer
+  point outside the skills folder.
+
+### Removed
+- The version 1 pipeline, the CPU smoothing and upscaling fallbacks, and the MusicGen fallback.
+- Voice cloning: the engine had a route for it, but no screen ever used it.
+- Wan2.1, LTX-Video and MusicGen from the model catalog.
+
 ## [2.2.0] — 2026-12-10
 
 A new interface, **Arctic Ice Glass**, and an installed app that can actually start its
