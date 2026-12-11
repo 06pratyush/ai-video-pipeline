@@ -1,4 +1,7 @@
-const BASE = 'http://localhost:7860'
+// Not "localhost": Windows tries ::1 first and waits for a refusal before 127.0.0.1.
+// index.html's Content-Security-Policy names this address too.
+const HOST = '127.0.0.1:7860'
+const BASE = `http://${HOST}`
 
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
   const res = await fetch(`${BASE}${path}`, {
@@ -151,7 +154,7 @@ export function connectProgressWS(
   onMessage: (msg: ProgressMessage) => void,
   onClose?: () => void,
 ): WebSocket {
-  const ws = new WebSocket(`ws://localhost:7860/generation/ws/${projectId}`)
+  const ws = new WebSocket(`ws://${HOST}/generation/ws/${projectId}`)
   ws.onmessage = (e) => {
     try { onMessage(JSON.parse(e.data)) } catch {}
   }

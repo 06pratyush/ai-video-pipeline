@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT))
 # A throwaway database, set before anything imports app.backend.db.
 os.environ.setdefault("AIVS_DB_PATH", str(Path(tempfile.mkdtemp()) / "shared.db"))
+os.environ.setdefault("AIVS_PROJECTS_DIR", tempfile.mkdtemp())
 
 from app.backend.pipeline import render_spec as RS  # noqa: E402
 from app.backend.pipeline import stages as ST  # noqa: E402
@@ -1068,6 +1069,131 @@ def test_motion_stats_tells_an_exposure_pulse_from_a_morph():
         assert sweep.reading(pon) == "calm", sweep.reading(pon)
         assert sweep.reading({"motion_jerk": 4.0, "bright_sd": 0.5}) == "morph suspect"
         assert sweep.reading({"motion_jerk": None, "bright_sd": 1.0}) == "-"
+
+
+# ------------------------------------------- what "Generate again" redoes, and what not
+
+
+def _clips_rendered(spec, ws, **kw):
+    with _no_gpu(), _no_wan() as clips:
+        ST.ensure_clips(spec, ws, durations=[3.0] * len(spec.scenes), **kw)
+        return [c["prompt"] for c in clips]
+
+
+def _prompted(*prompts):
+    return RS.RenderSpec("t", "", "9:16", {}, tuple(
+        RS.SceneSpec(index=i, narration="n", composition=p, motion=p, clip_seed=i)
+        for i, p in enumerate(prompts, 1)))
+
+
+def test_a_changed_scene_is_rendered_again_and_an_unchanged_one_is_not():
+    """A clip used to be kept whenever its file existed, so an edited script came out as
+    new narration over the previous script's pictures."""
+    ws = _ws()
+    assert len(_clips_rendered(_prompted("a red car", "a hill"), ws)) == 2
+    assert _clips_rendered(_prompted("a red car", "a hill"), ws) == []
+    again = _clips_rendered(_prompted("a blue boat", "a hill"), ws)
+    assert len(again) == 1 and "blue boat" in again[0], again
+
+
+def test_a_new_keyframe_makes_its_clip_stale():
+    ws = _ws()
+    spec = _prompted("a red car")
+    ws.keyframe(1).write_bytes(b"one")
+    assert len(_clips_rendered(spec, ws)) == 1
+    ws.keyframe(1).write_bytes(b"one")  # redrawn identically: only its mtime moved
+    assert _clips_rendered(spec, ws) == []
+    ws.keyframe(1).write_bytes(b"two")
+    assert len(_clips_rendered(spec, ws)) == 1
+
+
+def test_a_locked_scene_is_never_rendered_again():
+    ws = _ws()
+    _clips_rendered(_prompted("a red car", "a hill"), ws)
+    again = _clips_rendered(_prompted("a blue boat", "a sea"), ws, keep={1})
+    assert len(again) == 1 and "sea" in again[0], again
+
+
+def test_a_clip_with_no_record_is_kept_for_the_cli_and_redone_for_the_app():
+    """Clips rendered before the record existed, or swapped in by hand from a sweep."""
+    ws = _ws()
+    ws.clip(1).write_bytes(b"x")
+    assert _clips_rendered(_prompted("a red car"), ws) == []
+    assert len(_clips_rendered(_prompted("a red car"), ws, trust_unrecorded=False)) == 1
+
+
+def test_asking_for_upscaling_smooths_the_clip_again():
+    from dataclasses import replace
+    from app.backend.pipeline import smooth_client as SC
+    made = []
+
+    class _Fake:
+        def __init__(self, *a): pass
+
+        def smooth(self, src, dest, src_fps=24.0, upscale=True):
+            made.append(upscale)
+            Path(dest).write_bytes(b"x")
+
+    real, SC.SmoothClient = SC.SmoothClient, _Fake
+    try:
+        with _no_gpu():
+            ws, spec = _ws(), _prompted("a red car")
+            ws.clip(1).write_bytes(b"x")
+            ST.ensure_smooth(spec, ws)
+            ST.ensure_smooth(spec, ws)
+            ST.ensure_smooth(replace(spec, upscale=True), ws)
+    finally:
+        SC.SmoothClient = real
+    assert made == [False, True], made
+
+
+def test_long_form_splitting_loses_no_words():
+    """It dropped a last sentence with no full stop, and everything before a decimal."""
+    from app.backend.services.long_form_chunker import split_into_chunks
+    for script in ("It costs 3.14 dollars. Then we left.",
+                   "First sentence. And then a trailing thought with no full stop",
+                   "No punctuation at all",
+                   "One. " * 400 + "The end"):
+        for chunk_words in (3, 180):
+            got = " ".join(split_into_chunks(script, chunk_words=chunk_words))
+            assert got.split() == script.split(), (script[:40], got[:80])
+
+
+def test_a_remote_render_is_not_limited_by_this_machines_memory():
+    from types import SimpleNamespace
+    from app.backend.services import vram_manager as V
+    from app.backend.pipeline import image_client as IC
+    assert V.engine_budget_mb(SimpleNamespace(kind="remote")) is None
+    real = V.vram_mb
+    try:
+        V.vram_mb = lambda: None             # no nvidia-smi: unknown, not zero
+        assert V.engine_budget_mb(SimpleNamespace(kind="local")) is None
+        V.vram_mb = lambda: (8188, 900)      # the last render's models are still loaded
+        assert IC.fits("schnell", V.engine_budget_mb(SimpleNamespace(kind="local")))
+    finally:
+        V.vram_mb = real
+
+
+def test_one_slow_reply_does_not_kill_a_render():
+    import requests
+    from app.backend.pipeline import comfy_client as C
+
+    class _Http:
+        def __init__(self, failures): self.left = failures
+
+        def get(self, url, timeout):
+            self.left -= 1
+            if self.left >= 0:
+                raise requests.ConnectionError("busy")
+            return type("R", (), {"json": lambda s: {"p": {
+                "status": {"completed": True}, "outputs": {"ok": 1}}}})()
+
+    assert C.ComfyClient(session=_Http(3)).wait("p", poll_s=0) == {"ok": 1}
+    try:
+        C.ComfyClient(session=_Http(10 ** 6)).wait("p", poll_s=0)
+        raise AssertionError("a dead ComfyUI was waited on for the full hour")
+    except requests.ConnectionError:
+        pass
 
 
 if __name__ == "__main__":

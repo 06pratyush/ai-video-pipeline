@@ -1,9 +1,10 @@
 import { useState, useEffect } from 'react'
 import { api, BatchItem, Template, RenderOpts } from '@/api/backend'
 import { useProjectStore } from '@/stores/projectStore'
+import { useModelStore } from '@/stores/modelStore'
 import Icon from './Icon'
 import Modal from './Modal'
-import QualityChips, { QualityKey } from './QualityChips'
+import QualityChips, { QualityKey, skillQuality } from './QualityChips'
 
 interface BatchRow {
   name: string
@@ -13,6 +14,7 @@ interface BatchRow {
 
 export default function BatchModal({ onClose }: { onClose: () => void }) {
   const { fetchProjects } = useProjectStore()
+  const { skills } = useModelStore()
   const [templates, setTemplates]   = useState<Template[]>([])
   const [templateId, setTemplateId] = useState<string>('')
   const [rows, setRows]             = useState<BatchRow[]>([
@@ -62,6 +64,19 @@ export default function BatchModal({ onClose }: { onClose: () => void }) {
     }
   }
 
+  const pickTemplate = (id: string) => {
+    setTemplateId(id)
+    const t = templates.find((x) => x.id === id)
+    setOpts((o) => ({
+      ...o,
+      ...skillQuality(skills.find((s) => s.id === t?.skill_id)),
+      ...(t?.render_opts ? {
+        subtitles: t.render_opts.subtitles, music: t.render_opts.music,
+        interpolation: t.render_opts.interpolation, upscaling: t.render_opts.upscaling,
+      } : {}),
+    }))
+  }
+
   const toggle = (key: QualityKey) =>
     setOpts((o) => ({ ...o, [key]: !o[key] }))
 
@@ -76,7 +91,7 @@ export default function BatchModal({ onClose }: { onClose: () => void }) {
       <div className="flex flex-col gap-5">
         {templates.length > 0 && (
           <label className="field-label flex flex-col gap-1">Template (optional)
-            <select className="input" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+            <select className="input" value={templateId} onChange={(e) => pickTemplate(e.target.value)}>
               <option value="">None, use defaults</option>
               {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
             </select>

@@ -71,7 +71,7 @@ def scene_specs(scenes: Sequence[Scene], characters: Mapping[str, CharacterSpec]
 
 def spec_from_project(project: Project, scenes: Sequence[Scene], skill: Mapping | None,
                       render_opts: Mapping | None = None,
-                      *, free_vram_mb: int | None = None,
+                      *, budget_mb: int | None = None,
                       backend: BackendSpec | None = None,
                       narration_lines: Sequence[str] = ()) -> RenderSpec:
     """Build the RenderSpec for one app render."""
@@ -80,12 +80,12 @@ def spec_from_project(project: Project, scenes: Sequence[Scene], skill: Mapping 
     characters = characters_of(project)
 
     requested = opts.get("consistency")
-    engine = image_client.resolve_engine(requested, budget_mb=free_vram_mb)
+    engine = image_client.resolve_engine(requested, budget_mb=budget_mb)
     # Reference-based engines have nothing to reference without declared characters, and
     # pointing them at another scene's keyframe is what used to bleed whole compositions
     # from scene to scene. Without characters, draw every scene independently.
     if not characters and image_client.MAX_REFS.get(engine, 0) > 0:
-        engine = image_client.resolve_engine("schnell", budget_mb=free_vram_mb)
+        engine = image_client.resolve_engine("schnell", budget_mb=budget_mb)
 
     pacing = PACING_SECONDS.get(str(skill.get("scene_pacing", "")).lower(),
                                 render_spec.MAX_CLIP_S)

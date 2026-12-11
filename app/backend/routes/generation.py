@@ -71,8 +71,9 @@ class RenderOpts(BaseModel):
     `interpolation` to False where this one defaults it to True, and batch had no
     `consistency` at all, so a batched render could not ask for reference keyframes.
     """
-    subtitles: bool = False
-    music: bool = False
+    # None leaves it to the project's skill; False means off, whatever the skill says.
+    subtitles: Optional[bool] = None
+    music: Optional[bool] = None
     interpolation: bool = True   # v2: RIFE 48 fps on the GPU is on unless switched off
     upscaling: bool = False      # Real-ESRGAN x2 adds ~7 min per clip on an 8 GB laptop GPU
     # v2 keyframes: None = schnell when installed; "kontext" is non-commercial (FLUX.1 dev licence)
@@ -92,7 +93,7 @@ def start_generation(req: GenerateRequest, db: Session = Depends(get_db)):
     project = db.query(Project).filter_by(id=req.project_id).first()
     if not project:
         raise HTTPException(status_code=404, detail="Project not found")
-    if project.status == "running":
+    if project.status in ("queued", "running"):
         raise HTTPException(status_code=409, detail="Project is already generating")
     opts_dict = req.render_opts.model_dump() if req.render_opts else {}
     # Fail here, not forty minutes into a render: a queued job that cannot reach its
@@ -103,9 +104,9 @@ def start_generation(req: GenerateRequest, db: Session = Depends(get_db)):
             compute_backend.resolve(opts_dict["compute"])
         except compute_backend.BackendError as e:
             raise HTTPException(status_code=400, detail=str(e))
-    queue_id = generation_queue.enqueue(req.project_id, opts_dict)
-    project.status = "queued"
+    project.status = "queued"   # before the worker can see the job and say "running"
     db.commit()
+    queue_id = generation_queue.enqueue(req.project_id, opts_dict)
     return {"queued": True, "queue_item_id": queue_id}
 
 

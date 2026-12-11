@@ -3,10 +3,10 @@ Generation queue — runs pipeline jobs sequentially on a background thread.
 Uses SQLite for persistence so jobs survive app restarts.
 """
 import asyncio
+import json
+import shutil
 import threading
 import time
-import os
-import subprocess
 from pathlib import Path
 from datetime import datetime
 from typing import Callable
@@ -17,14 +17,20 @@ from app.backend.db import SessionLocal
 from app.backend.models.project import Project
 from app.backend.models.scene import Scene
 from app.backend.models.queue_item import QueueItem
-from app.backend.services import model_registry
+from app.backend.models.project_version import next_version_num
+from app.backend.services import (
+    compute_backend, generation_cache, model_registry, paths, project_spec,
+    versioning, vram_manager,
+)
+
+VIDEO_MODEL = "wan2.2-ti2v-5b"
 
 # WebSocket broadcast hook — set by main.py at startup
 broadcast_progress: Callable | None = None
 
 
 def _emit(project_id: str, stage: str, progress: float, status: str, message: str = ""):
-    if broadcast_progress:
+    if broadcast_progress and _event_loop and not _event_loop.is_closed():
         asyncio.run_coroutine_threadsafe(
             broadcast_progress(project_id, stage, progress, status, message),
             _event_loop,
@@ -55,14 +61,13 @@ def stop_worker():
 
 def enqueue(project_id: str, render_opts: dict | None = None) -> str:
     """Add a project's full pipeline to the queue. Returns the queue item id."""
-    import json as _json
     db: Session = SessionLocal()
     try:
         item = QueueItem(
             project_id=project_id,
             stage="full_pipeline",
             status="queued",
-            render_opts=_json.dumps(render_opts or {}),
+            render_opts=json.dumps(render_opts or {}),
         )
         db.add(item)
         db.commit()
@@ -77,8 +82,18 @@ def cancel(queue_item_id: str):
     try:
         item = db.query(QueueItem).filter_by(id=queue_item_id).first()
         if item and item.status in ("queued", "running"):
+            waiting = item.status == "queued"
             item.status = "cancelled"
+            # A running job is unwound by the worker, which then says so itself. One still
+            # waiting has nobody to do that, and its project would read "queued" forever.
+            project = db.query(Project).filter_by(id=item.project_id).first()
+            if waiting:
+                item.completed_at = datetime.utcnow()
+                if project:
+                    project.status = "cancelled"
             db.commit()
+            if waiting:
+                _emit(item.project_id, "cancelled", 0.0, "cancelled", "Generation cancelled")
     finally:
         db.close()
 
@@ -138,8 +153,13 @@ def recover_orphaned_items() -> int:
             proj = db.query(Project).filter_by(id=item.project_id).first()
             if proj and proj.status == "running":
                 proj.status = "queued"
-        if stale:
-            db.commit()
+        db.flush()
+        # A job cancelled just before the app closed never got to release its project.
+        waiting = {pid for (pid,) in db.query(QueueItem.project_id).filter_by(status="queued")}
+        for proj in db.query(Project).filter(Project.status.in_(["running", "queued"])):
+            if proj.id not in waiting:
+                proj.status = "cancelled"
+        db.commit()
         return len(stale)
     finally:
         db.close()
@@ -169,8 +189,13 @@ def _worker_loop():
             db.close()
 
 
+def _choice(render_opts: dict, key: str, default) -> bool:
+    """The user's choice when they made one, off included; otherwise the skill's."""
+    chosen = render_opts.get(key)
+    return bool(default if chosen is None else chosen)
+
+
 def _run_pipeline(queue_item_id: str, project_id: str):
-    import json as _json
     db: Session = SessionLocal()
     try:
         project = db.query(Project).filter_by(id=project_id).first()
@@ -188,12 +213,12 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         # Load render opts from queue item
         item_for_opts = db.query(QueueItem).filter_by(id=queue_item_id).first()
         raw_opts = item_for_opts.render_opts if item_for_opts else None
-        render_opts: dict = _json.loads(raw_opts) if raw_opts else {}
+        render_opts: dict = json.loads(raw_opts) if raw_opts else {}
 
         project.status = "running"
         db.commit()
 
-        base_dir = Path("app/projects") / project_id
+        base_dir = paths.project_dir(project_id)
         audio_dir = base_dir / "audio"
         final_dir = base_dir / "final"
         for d in (audio_dir, final_dir):
@@ -207,40 +232,23 @@ def _run_pipeline(queue_item_id: str, project_id: str):
                 "This project has no script yet. Add a script before generating."
             )
 
-        # ── Step 1: Refine narration ──────────────────────────────────
-        _emit(project_id, "refining", 0.05, "running", "Refining narration with Gemma...")
-        from app.backend.pipeline.gemma_client import GemmaClient
-        llm_name = model_registry.get_active_llm() or "gemma4:e4b"
-        gemma = GemmaClient(model=llm_name)
-
-        narration = project.script
-        try:
-            narration = gemma.refine_narration(project.script)
-            project.narration = narration
-            db.commit()
-        except Exception as e:
-            print(f"[QUEUE] Gemma refine failed: {e}, using raw script")
-            narration = project.script
-
-        # ── Load skill early — used across all steps ──────────────────
         skill_data = _load_skill(project.skill_id) if project.skill_id else None
+        llm_name = model_registry.get_active_llm() or "gemma4:e4b"
 
-        # ── Step 2: Generate video prompts ───────────────────────────
-        _emit(project_id, "prompts", 0.1, "running", "Generating scene prompts...")
-        skill_template = skill_data.get("prompt_template") if skill_data else None
-
-        prompts = gemma.generate_video_prompts(narration, project.num_scenes, skill_template)
-
-        # Persist scene records
-        for i, p in enumerate(prompts):
-            existing = db.query(Scene).filter_by(project_id=project_id, index=i).first()
-            if existing:
-                if existing.status != "locked":
-                    existing.prompt = p
-                    existing.status = "pending"
-            else:
-                db.add(Scene(project_id=project_id, index=i, prompt=p))
-        db.commit()
+        # ── Steps 1 and 2: narration and scene prompts ────────────────
+        # Both come from an LLM, which words them differently every time, and a different
+        # prompt is a different clip. So an unfinished run leaves its plan behind, and the
+        # next one picks it up instead of rendering hours of finished scenes again.
+        plan_file = base_dir / "plan.json"
+        inputs = {"script": project.script, "num_scenes": project.num_scenes,
+                  "skill": skill_data}
+        narration = _unfinished_narration(plan_file, inputs)
+        if narration is not None:
+            print("[QUEUE] Resuming an unfinished render with the same scenes")
+        else:
+            narration = _write_plan(db, project, skill_data, llm_name)
+            plan_file.write_text(json.dumps({"inputs": inputs, "narration": narration}),
+                                 encoding="utf-8")
 
         # ── Step 3: Narrate one line per scene ────────────────────────
         # The app used to speak the whole script in a single pass. That is why its scenes
@@ -251,7 +259,9 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         from app.backend.pipeline import stages, story_edit
         from app.backend.pipeline.kokoro_tts import KokoroTTSClient
 
+        # Only as many as were asked for: lowering the number leaves the old rows behind.
         scene_rows = (db.query(Scene).filter_by(project_id=project_id)
+                      .filter(Scene.index < project.num_scenes)
                       .order_by(Scene.index).all())
         ws = stages.Workspace(base_dir)
         ws.mkdirs()
@@ -276,7 +286,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             durations.append(round(dur, 3))
             _emit(project_id, "audio", 0.2 + 0.04 * i / len(narration_lines), "running",
                   f"Narrating line {i}/{len(narration_lines)}...")
-        (base_dir / "audio" / "durations.json").write_text(_json.dumps(durations))
+        (base_dir / "audio" / "durations.json").write_text(json.dumps(durations))
         audio_duration = sum(durations)
         project.audio_duration = audio_duration
         db.commit()
@@ -285,27 +295,25 @@ def _run_pipeline(queue_item_id: str, project_id: str):
 
         # Word timings, so captions land on the spoken word rather than on a guess.
         heard: list = []
+        from app.backend.pipeline import whisper_client
         try:
-            from app.backend.pipeline import whisper_client
             if whisper_client.is_available():
                 heard = [whisper_client.word_timestamps(str(ws.audio(i)), "small.en")
                          for i in range(1, len(durations) + 1)]
-                (base_dir / "audio" / "words.json").write_text(_json.dumps(heard))
-                _free_torch()
+                (base_dir / "audio" / "words.json").write_text(json.dumps(heard))
             else:
                 print("[QUEUE] faster-whisper not installed; captions timed by word length")
         except Exception as e:  # noqa: BLE001 - captions degrade, the render carries on
             print(f"[QUEUE] Word timing failed ({e}); captions timed by word length")
             heard = []
+        finally:
+            whisper_client.unload()
+            _free_torch()
 
         # ── Step 3b: Generate background music (optional) ─────────────
         music_path: str | None = None
-        want_music = render_opts.get("music", False)
-        if not want_music and skill_data:
-            # Also auto-enable if skill has a music_mood set
-            want_music = bool(skill_data.get("music_mood"))
-        # v2: music is made on the GPU by ACE-Step in ComfyUI *after* the clips (below),
-        # once the LLM has left the GPU. MusicGen remains the fallback.
+        want_music = _choice(render_opts, "music", (skill_data or {}).get("music_mood"))
+        # Music is made on the GPU by ACE-Step in ComfyUI *after* the clips (below).
         music_mood = ((skill_data.get("music_mood") if skill_data else None) or "ambient_score")
 
         # ── Step 4: keyframes and clips, on the path the CLI also uses ───
@@ -313,11 +321,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         # character sheets, and it passed scene 1's *whole keyframe* as the reference for
         # every later scene, which bled entire compositions from one shot into the next.
         # Both surfaces now call app.backend.pipeline.stages.
-        import shutil as _shutil
-
-        from app.backend.services import comfyui_manager, compute_backend, generation_cache
-        from app.backend.services import project_spec, vram_manager
-
+        #
         # Where the GPU work runs. Remote is refused loudly rather than run here: see
         # app/backend/services/compute_backend.py.
         try:
@@ -325,39 +329,31 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         except compute_backend.BackendError as e:
             raise RuntimeError(f"Remote rendering was asked for but is not usable: {e}")
 
-        vram_manager.prepare_for_video(llm_name)   # the LLM leaves the GPU before Wan arrives
-        # This machine's free VRAM only limits which engine fits when this machine is doing
-        # the work. On a remote GPU it would wrongly degrade Kontext to schnell.
-        free_vram = vram_manager.get_free_vram_mb() if backend.kind == "local" else None
+        vram_manager.unload_ollama_model(llm_name)   # the LLM leaves before Wan arrives
 
-        skill_resolution = (skill_data.get("resolution", "1080p") if skill_data else "1080p")
         scenes = scene_rows
-
-        spec = project_spec.spec_from_project(project, scenes, skill_data, render_opts,
-                                              free_vram_mb=free_vram, backend=backend,
-                                              narration_lines=narration_lines)
-
-        model_id, routing_warning = vram_manager.route_video_model("wan2.2-ti2v-5b", free_vram)
-        if routing_warning:
-            _emit(project_id, "scene_0", 0.29, "running", f"Note: {routing_warning}")
+        spec = project_spec.spec_from_project(
+            project, scenes, skill_data, render_opts, backend=backend,
+            budget_mb=vram_manager.engine_budget_mb(backend), narration_lines=narration_lines)
 
         by_index = {i: s for i, s in enumerate(scenes, 1)}
-        cache_model = f"{model_id}+{spec.keyframe_engine}"
 
         def _record(kind: str, index: int, path):
             """Persist what a stage produced; a finished clip becomes the scene's video."""
             scene = by_index.get(index)
             if kind == "clip" and scene is not None:
-                scene.video_path = str(path)
-                scene.status = "done"
-                scene.model_used = model_id
+                scene.video_path, scene.model_used = str(path), VIDEO_MODEL
+                if scene.status != "locked":
+                    scene.status = "done"
+                scene.error_message = None
                 db.commit()
-                generation_cache.put(scene.prompt or "", scene.seed, cache_model,
-                                     skill_resolution, str(path))
+                generation_cache.put(path)
 
         def _progress(stage: str, fraction: float, message: str):
-            base = {"refs": 0.24, "keyframes": 0.26, "clips": 0.30, "smooth": 0.70}.get(stage, 0.3)
-            span = {"refs": 0.02, "keyframes": 0.04, "clips": 0.40, "smooth": 0.04}.get(stage, 0.1)
+            base = {"refs": 0.24, "keyframes": 0.26, "clips": 0.30, "smooth": 0.70,
+                    "edit": 0.78}.get(stage, 0.3)
+            span = {"refs": 0.02, "keyframes": 0.04, "clips": 0.40, "smooth": 0.04,
+                    "edit": 0.2}.get(stage, 0.1)
             _emit(project_id, stage, base + span * fraction, "running", message)
 
         def _warn(m: str):
@@ -373,35 +369,20 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             progress=_progress,
             cancelled=lambda: _is_cancelled(queue_item_id),
             on_artifact=_record,
+            cached_clip=generation_cache.get,
         )
 
-        # A locked scene, or one already in the cache, is placed into the workspace so the
-        # stages skip it. Resumability here is the same file-existence rule as the CLI's,
-        # which is why the cache can feed it without the stages knowing a cache exists.
+        # A locked scene keeps the clip it has, wherever that is.
+        locked = set()
         for i, scene in by_index.items():
             dest = ws.clip(i)
-            if dest.exists():
+            if scene.status != "locked":
                 continue
-            if scene.status == "locked" and scene.video_path and Path(scene.video_path).exists():
-                _shutil.copy2(scene.video_path, dest)
-                continue
-            hit = generation_cache.get(scene.prompt or "", scene.seed, cache_model,
-                                       skill_resolution)
-            if hit:
-                generation_cache.copy_cached(hit, str(dest))
-                scene.video_path, scene.status = str(dest), "done"
-                db.commit()
-                _emit(project_id, f"scene_{i}", 0.3, "running",
-                      f"Scene {i}/{len(scenes)} — loaded from cache")
+            locked.add(i)
+            if not dest.exists() and scene.video_path and Path(scene.video_path).exists():
+                shutil.copy2(scene.video_path, dest)
 
-        comfy_ready = True
-        if backend.kind == "local":
-            try:
-                comfyui_manager.start()
-            except Exception as e:  # noqa: BLE001 — no ComfyUI must not look like a crash
-                print(f"[QUEUE] ComfyUI unavailable: {e}")
-                comfy_ready = False
-        else:
+        if backend.kind != "local":
             # A rented GPU with no models or no custom nodes on it used to fail deep inside
             # ComfyClient.wait. Ask once, up front, and say so in one sentence.
             problems = compute_backend.preflight(backend, session=stages.session(spec))
@@ -410,59 +391,39 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             _emit(project_id, "scene_0", 0.29, "running",
                   f"Rendering on {backend.label} ({backend.comfyui_url})")
 
-        video_clips: list[str] = []
-        if comfy_ready:
-            try:
-                sheets = stages.ensure_sheets(spec, ws, hooks)
-                keyframes = stages.ensure_keyframes(spec, ws, hooks, sheets=sheets)
-                clips = stages.ensure_clips(spec, ws, hooks, keyframes=keyframes,
-                                            durations=durations)
-                video_clips = [str(p) for p in clips.values() if Path(p).exists()]
-                smoothed = stages.ensure_smooth(spec, ws, hooks)
-                if smoothed and len(smoothed) == len(video_clips):
-                    video_clips = [str(p) for p in smoothed.values()]
-            except stages.Cancelled:
-                raise _Cancelled()
-            except Exception as e:  # noqa: BLE001
-                print(f"[QUEUE] Render stage failed: {e}")
-                for scene in scenes:
-                    if scene.status != "done":
-                        scene.status, scene.error_message = "error", str(e)
-                db.commit()
-        if not video_clips:
-            video_clips = [str(ws.clip(i)) for i in by_index if ws.clip(i).exists()]
+        try:
+            sheets = stages.ensure_sheets(spec, ws, hooks)
+            keyframes = stages.ensure_keyframes(spec, ws, hooks, sheets=sheets)
+            stages.ensure_clips(spec, ws, hooks, keyframes=keyframes, durations=durations,
+                                keep=locked, trust_unrecorded=False)
+        except stages.Cancelled:
+            raise _Cancelled()
+        except Exception as e:
+            for scene in scenes:
+                if scene.status not in ("done", "locked"):
+                    scene.status, scene.error_message = "error", str(e)
+            db.commit()
+            raise
+        try:
+            stages.ensure_smooth(spec, ws, hooks, trust_unrecorded=False)
+        except stages.Cancelled:
+            raise _Cancelled()
+        except Exception as e:  # noqa: BLE001 - the film is complete without it
+            print(f"[QUEUE] Frame interpolation failed, keeping 24 fps clips: {e}")
 
         # ── Step 5: Score it ──────────────────────────────────────────
         _abort_if_cancelled(queue_item_id)
 
-        if not video_clips:
-            raise RuntimeError("No video clips generated")
-
-        # Interpolation and upscaling are no longer decided here: they reached the spec
-        # through spec_from_project and were applied by ensure_smooth on the GPU, so the
-        # CPU fallbacks this step used to run after the fact are gone with the old path.
-        # ── v2: background music on the GPU (ACE-Step), MusicGen as fallback ──
         if want_music:
             _emit(project_id, "music", 0.75, "running", "Generating background music...")
-            music_out = audio_dir / "background_music.flac"
             try:
                 from app.backend.pipeline.music_client import MusicClient
-                from app.backend.pipeline.comfy_client import ComfyClient
-                comfy = ComfyClient(backend.comfyui_url, stages.session(spec))
-                if not comfy_ready or not comfy.is_up():
-                    raise RuntimeError(f"ComfyUI is not reachable at {backend.comfyui_url}")
-                comfy.free()
-                music_path = str(MusicClient(backend.comfyui_url, stages.session(spec))
-                                 .generate(music_mood, audio_duration + 1.0, music_out))
-            except Exception as e:
-                print(f"[QUEUE] ACE-Step music failed ({e}); trying MusicGen")
-                try:
-                    from app.backend.pipeline.musicgen_client import generate_music, is_available
-                    if is_available():
-                        music_path = generate_music(music_mood, audio_duration,
-                                                    str(audio_dir / "background_music.wav"))
-                except Exception as e2:
-                    print(f"[QUEUE] Music generation failed (non-fatal): {e2}")
+                stages.connect(spec)
+                music_path = str(
+                    MusicClient(backend.comfyui_url, stages.session(spec)).generate(
+                        music_mood, audio_duration + 1.0, audio_dir / "background_music.flac"))
+            except Exception as e:  # noqa: BLE001 - a film without music is still a film
+                print(f"[QUEUE] Music generation failed (non-fatal): {e}")
 
         # ── Step 6: the edit, on the path the CLI also uses ──────────
         # This was six serial encodes -- concatenate, interpolate, merge, convert aspect
@@ -473,9 +434,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         _emit(project_id, "merging", 0.76, "running", "Cutting the film...")
         from app.backend.pipeline import edit as edit_stage
 
-        want_subtitles = render_opts.get("subtitles", False)
-        if not want_subtitles and skill_data:
-            want_subtitles = skill_data.get("subtitles", False)
+        want_subtitles = _choice(render_opts, "subtitles", (skill_data or {}).get("subtitles"))
 
         final_path = str(edit_stage.render_edit(
             spec, ws, durations,
@@ -484,7 +443,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
             post=(skill_data.get("post_processing", []) if skill_data else []),
             dest=final_dir / "final.mp4",
             music=Path(music_path) if music_path else None,
-            captions=bool(want_subtitles),
+            captions=want_subtitles,
         ))
 
         # Re-check before writing the terminal state: a cancel landing during the
@@ -493,6 +452,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
 
         project.final_path = final_path
         project.status = "done"
+        plan_file.unlink(missing_ok=True)
 
         item = db.query(QueueItem).filter_by(id=queue_item_id).first()
         if item:
@@ -503,47 +463,8 @@ def _run_pipeline(queue_item_id: str, project_id: str):
 
         # ── Auto-snapshot version on successful render ────────────────
         try:
-            from app.backend.models.project_version import ProjectVersion
-            from pathlib import Path as _Path
-            import shutil as _shutil, uuid as _uuid
-
-            from app.backend.models.project_version import next_version_num
-
-            next_num = next_version_num(db, project_id)
-            archived_path = None
-            if _Path(final_path).exists():
-                version_dir = _Path(f"app/projects/{project_id}/versions/v{next_num}")
-                version_dir.mkdir(parents=True, exist_ok=True)
-                archived = version_dir / "final.mp4"
-                _shutil.copy2(final_path, archived)
-                archived_path = str(archived)
-
-            snap_scenes = db.query(Scene).filter_by(project_id=project_id).order_by(Scene.index).all()
-            snapshot = {
-                "name":         project.name,
-                "topic":        project.topic,
-                "script":       project.script,
-                "narration":    project.narration,
-                "skill_id":     project.skill_id,
-                "voice":        project.voice,
-                "num_scenes":   project.num_scenes,
-                "audio_duration": project.audio_duration,
-                "render_opts":  render_opts,
-                "scenes": [
-                    {"index": s.index, "prompt": s.prompt, "seed": s.seed, "status": s.status}
-                    for s in snap_scenes
-                ],
-            }
-            v = ProjectVersion(
-                id=str(_uuid.uuid4()),
-                project_id=project_id,
-                version_num=next_num,
-                label=f"Auto v{next_num}",
-                snapshot=_json.dumps(snapshot),
-                final_path=archived_path,
-                duration=int(project.audio_duration) if project.audio_duration else None,
-            )
-            db.add(v)
+            versioning.snapshot(db, project, f"Auto v{next_version_num(db, project_id)}",
+                                render_opts=render_opts)
             db.commit()
         except Exception as e:
             print(f"[QUEUE] Auto-snapshot failed (non-fatal): {e}")
@@ -582,10 +503,45 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         db.close()
 
 
+def _unfinished_narration(plan_file: Path, inputs: dict) -> str | None:
+    """The narration of a run that never finished, if this one asks for the same film."""
+    try:
+        plan = json.loads(plan_file.read_text(encoding="utf-8"))
+        return plan["narration"] if plan["inputs"] == inputs else None
+    except (OSError, ValueError, KeyError):
+        return None
+
+
+def _write_plan(db: Session, project: Project, skill: dict | None, llm_name: str) -> str:
+    """Refine the narration and write one prompt per scene. Returns the narration."""
+    from app.backend.pipeline.gemma_client import GemmaClient
+    gemma = GemmaClient(model=llm_name)
+
+    _emit(project.id, "refining", 0.05, "running", "Refining narration with Gemma...")
+    narration = project.script
+    try:
+        # A model that answers with nothing must not leave the film with nothing to say.
+        narration = (gemma.refine_narration(project.script) or "").strip() or project.script
+        project.narration = narration
+        db.commit()
+    except Exception as e:  # noqa: BLE001 - the script as written is a fine fallback
+        print(f"[QUEUE] Gemma refine failed: {e}, using raw script")
+
+    _emit(project.id, "prompts", 0.1, "running", "Generating scene prompts...")
+    prompts = gemma.generate_video_prompts(narration, project.num_scenes,
+                                           (skill or {}).get("prompt_template"))
+    for i, prompt in enumerate(prompts):
+        scene = db.query(Scene).filter_by(project_id=project.id, index=i).first()
+        if scene is None:
+            db.add(Scene(project_id=project.id, index=i, prompt=prompt))
+        elif scene.status != "locked":
+            scene.prompt, scene.status, scene.error_message = prompt, "pending", None
+    db.commit()
+    return narration
+
+
 def _load_skill(skill_id: str) -> dict | None:
-    skill_file = Path("app/skills") / f"{skill_id}.json"
-    if skill_file.exists():
-        import json
-        with open(skill_file, encoding="utf-8") as f:
-            return json.load(f)
-    return None
+    try:
+        return json.loads(paths.skill_path(skill_id).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None

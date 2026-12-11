@@ -88,6 +88,5 @@ export const useProjectStore = create<ProjectStore>((set, get) => ({
 }))
 
 export const useActiveProject = () => {
-  const { projects, activeProjectId } = useProjectStore()
-  return projects.find((p) => p.id === activeProjectId) ?? null
+  return useProjectStore((s) => s.projects.find((p) => p.id === s.activeProjectId) ?? null)
 }
