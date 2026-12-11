@@ -19,6 +19,7 @@ from pathlib import Path
 import requests
 
 COMFYUI_URL = "http://127.0.0.1:8188"
+MAX_MISSED_POLLS = 10
 WORKFLOW_DIR = Path(__file__).resolve().parents[2] / "workflows"
 
 MEDIA_KEYS = ("videos", "gifs", "images", "audio")
@@ -128,9 +129,19 @@ class ComfyClient:
              progress_callback=None) -> dict:
         """Block until the job finishes; return its ``outputs`` dict."""
         deadline = time.time() + timeout_s
+        missed = 0
         while time.time() < deadline:
             time.sleep(poll_s)
-            entry = self.http.get(f"{self.url}/history/{prompt_id}", timeout=15).json().get(prompt_id)
+            # A busy ComfyUI answers late now and then. The job is still running, so only
+            # a run of failures means it has gone.
+            try:
+                entry = self.http.get(f"{self.url}/history/{prompt_id}", timeout=15).json().get(prompt_id)
+            except (requests.RequestException, ValueError):
+                missed += 1
+                if missed >= MAX_MISSED_POLLS:
+                    raise
+                continue
+            missed = 0
             if not entry:
                 if progress_callback:
                     progress_callback(0.0, "rendering")

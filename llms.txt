@@ -13,10 +13,10 @@ per-scene keyframes by FLUX.1, animated into clips by Wan2.2 TI2V-5B through Com
 ACE-Step, and assembled by FFmpeg on NVENC. Every model stage runs on CUDA. Nothing leaves the
 machine; there is no telemetry and no account.
 
-Current version: 2.0.1. Version 2 replaced most of the v1 pipeline — Wan2.1 became Wan2.2
+Current version: 2.3.0. Version 2 replaced most of the v1 pipeline — Wan2.1 became Wan2.2
 TI2V-5B, FLUX was added for character sheets and keyframes, the CPU `minterpolate` and `super2xbr`
-paths were replaced by RIFE 4.9 and Real-ESRGAN on the GPU, and MusicGen was demoted to a fallback
-behind ACE-Step because MusicGen's weights are CC-BY-NC.
+paths were replaced by RIFE 4.9 and Real-ESRGAN on the GPU, and MusicGen was dropped in favour of
+ACE-Step because MusicGen's weights are CC-BY-NC.
 
 Repository: https://github.com/06pratyush/ai-video-pipeline
 Project site: https://06pratyush.github.io/ai-video-pipeline/
@@ -75,8 +75,7 @@ the queue survives restarts. The timings below are measured on an RTX 4060 Lapto
 1. **Narration and scene prompts** — Gemma 3 / 4B via Ollama rewrites the script into spoken
    narration and derives a visual prompt per scene (~10s each). If Ollama is unreachable or
    returns unusable JSON, prompts are built from whole sentences of the narration instead.
-2. **Voice synthesis** — Kokoro TTS on the GPU, 8 voices (~5s per 100 words). XTTS v2 clones a
-   voice from a reference clip.
+2. **Voice synthesis** — Kokoro TTS on the GPU, 8 voices (~5s per 100 words).
 3. **Character sheets and keyframes** — FLUX.1 in ComfyUI draws each character once, then draws
    every scene's first frame with that character in it. FLUX.1 schnell at 4 steps takes under a
    minute per keyframe; FLUX.1 Kontext dev at 20 steps takes 3–8 minutes each and gives the most
@@ -87,8 +86,7 @@ the queue survives restarts. The timings below are measured on an RTX 4060 Lapto
 5. **Frame smoothing** — RIFE 4.9 in ComfyUI, per clip, 24 → 48 fps (12–39s per clip, on by
    default). Optional Real-ESRGAN x2plus upscaling adds about 7 minutes per scene.
 6. **Background music** — ACE-Step v1 3.5B on the GPU, mood-matched, side-chain ducked under the
-   voice, mixed to −14 LUFS (optional, 34–40s for 79s of audio). MusicGen remains as a fallback
-   only, because its weights are CC-BY-NC.
+   voice, mixed to −14 LUFS (optional, 34–40s for 79s of audio).
 7. **Word-synced captions** — faster-whisper small.en on CUDA float16 times every spoken word, and
    the script's own words are burned in with the active word highlighted (optional, seconds for a
    whole film).
@@ -123,18 +121,17 @@ Three tiers, each independently replaceable:
   render panel, live VRAM meter, model and template browsers, batch modal.
 - **Python backend daemon** — FastAPI, SQLAlchemy 2.0, uvicorn. A persistent generation queue,
   VRAM-aware model lifecycle, a scene cache keyed on
-  sha256(prompt+seed+model+resolution), 11 REST routes and one WebSocket progress stream.
+  sha256(prompt+seed+model+resolution), 10 REST routes and one WebSocket progress stream.
 - **Local model runtimes** — ComfyUI (Wan2.2, FLUX.1, RIFE, Real-ESRGAN), Ollama (Gemma) and
   FFmpeg, started lazily and only stopped if this application started them.
 
-Heavy models run one at a time. The daemon unloads the LLM from Ollama before the video stage, and
-checks free VRAM against the stage's requirement first; where there is not enough it warns rather
-than silently substituting another video model, because v2 ships one video model and so has no
-smaller one to fall back to.
+Heavy models run one at a time. The daemon unloads the LLM from Ollama before the video stage.
+There is no fallback for video, because v2 ships one video model; the keyframe engine is the one
+stage chosen by memory, against the card's total rather than what happens to be free, since every
+stage empties the card before loading its own model.
 
 Also included: reusable templates, automatic per-render version snapshots with restore, long-form
-mode that chunks long scripts into 60–90 second sub-projects, XTTS v2 voice cloning from a
-reference clip, and batch generation that queues up to 10 projects to render sequentially.
+mode that chunks long scripts into 60–90 second sub-projects, and batch generation that queues up to 10 projects to render sequentially.
 
 ## Documentation
 

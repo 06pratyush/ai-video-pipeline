@@ -33,10 +33,19 @@ IF %ERRORLEVEL% NEQ 0 (
     echo.
 )
 
-:: ── Determine venv python path ─────────────────────────────────────────────────
-SET "VENV_PYTHON=%ROOT%\app\runtime\python\Scripts\python.exe"
+:: ── Find a Python the engine can run on ─────────────────────────────────────────
+:: Tried, not just looked for: a setup that was interrupted leaves one behind with no
+:: packages in it, and the engine then dies without a word.
+SET "ENGINE_PY="
+FOR %%P IN ("%ROOT%\app\runtime\python\Scripts\python.exe" "%ROOT%\venv311\Scripts\python.exe") DO (
+    IF NOT DEFINED ENGINE_PY IF EXIST %%P (
+        %%P -c "import fastapi, uvicorn" >nul 2>&1 && SET "ENGINE_PY=%%~P"
+    )
+)
 SET "SETUP_NEEDED=0"
-IF NOT EXIST "%VENV_PYTHON%" SET "SETUP_NEEDED=1"
+IF NOT DEFINED ENGINE_PY SET "SETUP_NEEDED=1"
+:: The app runs the engine on this too.
+IF DEFINED ENGINE_PY SET "AIVS_PYTHON=%ENGINE_PY%"
 
 :: ── First run: run bootstrap INSIDE the Electron window ───────────────────────
 :: The Electron app detects needsSetup() and shows SetupScreen, which communicates
@@ -48,25 +57,17 @@ SET "HAS_NODE=%ERRORLEVEL%"
 
 IF %SETUP_NEEDED%==1 (
     IF %HAS_NODE% NEQ 0 (
-        echo [SETUP] Running headless bootstrap (no Node.js for GUI)...
+        echo [SETUP] Running headless bootstrap, as there is no Node.js for the GUI...
         echo         This may take 10-20 minutes on first run.
         echo.
         python "%ROOT%\installer\bootstrap.py"
-        IF %ERRORLEVEL% NEQ 0 (
+        IF !ERRORLEVEL! NEQ 0 (
             echo.
             echo [ERROR] Setup failed. Check the output above.
             pause
             exit /b 1
         )
     )
-)
-
-:: ── Start backend daemon ───────────────────────────────────────────────────────
-IF EXIST "%VENV_PYTHON%" (
-    echo [DAEMON] Starting backend on http://localhost:7860 ...
-    START /B "" "%VENV_PYTHON%" -m uvicorn app.backend.main:app --host 127.0.0.1 --port 7860 2>nul
-    echo [DAEMON] Backend starting in background...
-    timeout /t 3 /nobreak >nul
 )
 
 :: ── Launch Electron / Vite dev ────────────────────────────────────────────────
@@ -77,6 +78,15 @@ IF EXIST "%FRONTEND%\release\win-unpacked\AI Video Studio.exe" (
     SET "AIVS_ROOT=%ROOT%"
     START "" "%FRONTEND%\release\win-unpacked\AI Video Studio.exe"
     goto :end
+)
+
+:: The packaged app above runs its own engine and stops it on exit. The rest do not.
+IF DEFINED ENGINE_PY (
+    echo [DAEMON] Starting backend on http://localhost:7860 ^(log: daemon.log^)
+    START "" /D "%ROOT%" /B "%ENGINE_PY%" -m uvicorn app.backend.main:app --host 127.0.0.1 --port 7860 >"%ROOT%\daemon.log" 2>&1
+    timeout /t 3 /nobreak >nul
+) ELSE (
+    echo [WARNING] No Python with the engine's packages was found. Run installer\bootstrap.py first.
 )
 
 :: Dev: npm run dev (Vite + Electron)

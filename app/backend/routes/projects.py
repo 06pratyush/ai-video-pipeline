@@ -9,6 +9,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.backend.db import get_db
+from app.backend.services.paths import project_dir
 from app.backend.models.project import Project
 from app.backend.models.scene import Scene
 
@@ -121,7 +122,7 @@ def create_project(data: ProjectCreate, db: Session = Depends(get_db)):
     db.commit()
     db.refresh(project)
     # Create project folder
-    Path(f"app/projects/{project.id}").mkdir(parents=True, exist_ok=True)
+    project_dir(project.id)
     return _project_to_dict(project)
 
 

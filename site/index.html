@@ -38,7 +38,7 @@
       "description": "A free, open-source, local AI video generator. Turns a text script into a narrated, scored, word-synced-captioned and colour-graded MP4 entirely on the user's own GPU, with no cloud rendering, no API keys and no subscription. Gemma refines the script, FLUX.1 draws a character sheet and every scene's keyframe, Wan2.2 TI2V-5B animates them, RIFE smooths the motion to 48 fps, Kokoro speaks the narration, faster-whisper times every word, ACE-Step scores it and FFmpeg assembles it.",
       "url": "https://06pratyush.github.io/ai-video-pipeline/",
       "downloadUrl": "https://github.com/06pratyush/ai-video-pipeline/releases/latest",
-      "softwareVersion": "2.0.1",
+      "softwareVersion": "2.3.0",
       "license": "https://opensource.org/licenses/MIT",
       "isAccessibleForFree": true,
       "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" },
@@ -53,7 +53,7 @@
         "Optional Real-ESRGAN x2plus upscaling on the GPU",
         "Word-synced burned-in captions timed by faster-whisper",
         "Local music generation with ACE-Step 3.5B, ducked under the narration at -14 LUFS",
-        "Eight Kokoro TTS voices, plus voice cloning from a reference clip with XTTS v2",
+        "Eight Kokoro TTS voices",
         "Seven built-in style presets (Skills) as editable JSON",
         "Persistent SQLite render queue, scene cache, templates, version history and batch rendering",
         "No account, no telemetry, no cloud call beyond an optional update check"
@@ -163,7 +163,7 @@
         <span class="n">2</span>
         <div class="body">
           <h3>Voice synthesis <span class="tag">Always</span></h3>
-          <p>The narration is spoken by one of eight voices, on the GPU. Your own voice can be cloned from a reference clip through XTTS&nbsp;v2.</p>
+          <p>The narration is spoken by one of eight voices, on the GPU.</p>
           <p class="meta"><code>Kokoro TTS</code> · ~5s per 100 words</p>
         </div>
       </li>
@@ -248,7 +248,7 @@
     <div class="callout">
       <h3>What makes it survivable</h3>
       <ul>
-        <li><strong>One heavy model at a time.</strong> The daemon unloads the LLM from Ollama before the video stage and checks free VRAM against what the stage needs, warning you up front instead of dying halfway through.</li>
+        <li><strong>One heavy model at a time.</strong> The daemon unloads the LLM from Ollama before the video stage. Video has no fallback — v2 ships one video model — but the keyframe engine is picked to fit the card, measured against its total rather than what is free, because every stage empties it before loading its own model.</li>
         <li><strong>A persistent queue.</strong> Progress lives in SQLite, so closing the app mid-render does not lose the job.</li>
         <li><strong>A scene cache.</strong> Keyed on <code>sha256(prompt + seed + model + resolution)</code> — re-rendering a project only redoes the scenes that changed.</li>
         <li><strong>Soft failure.</strong> Optional stages degrade rather than aborting the render.</li>
@@ -277,7 +277,7 @@
       <div class="tier">
         <h3>Python daemon</h3>
         <p class="stack">FastAPI · SQLAlchemy 2.0 · uvicorn</p>
-        <p>Generation queue, VRAM-aware model lifecycle, scene cache, 11 REST routes and a WebSocket progress stream.</p>
+        <p>Generation queue, VRAM-aware model lifecycle, scene cache, 10 REST routes and a WebSocket progress stream.</p>
       </div>
       <div class="arrow" aria-hidden="true">
         <span>subprocess</span>
@@ -446,7 +446,7 @@ start.bat
       <p>Under <code>app/projects/&lt;project-id&gt;/</code> beside the application, indexed by a SQLite database. Nothing is uploaded. Note that deleting a project removes its database rows but leaves the media on disk.</p></details>
 
     <details class="disc"><summary>Can I add my own voice or visual style?</summary>
-      <p>Yes. Voices clone from a reference clip through XTTS&nbsp;v2. Visual styles are Skills — plain JSON files you can copy and edit. See <a href="#skills">Skills</a>.</p></details>
+      <p>Visual style, yes; for voice, choose from eight built-in ones. Visual styles are Skills — plain JSON files you can copy and edit. See <a href="#skills">Skills</a>.</p></details>
   </div>
 </section>
 

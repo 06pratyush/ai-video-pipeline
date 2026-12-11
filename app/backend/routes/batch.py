@@ -1,12 +1,12 @@
 """Batch generation — queue multiple projects in one request."""
 import uuid
-from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from pydantic import BaseModel
 from typing import Optional
 
 from app.backend.db import get_db
+from app.backend.services.paths import project_dir
 from app.backend.models.project import Project
 from app.backend.services import generation_queue
 # One render-options model for the whole backend. This used to be a second, divergent
@@ -70,7 +70,7 @@ def create_batch(req: BatchRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(project)
 
-        Path(f"app/projects/{project.id}").mkdir(parents=True, exist_ok=True)
+        project_dir(project.id)
 
         queue_id = generation_queue.enqueue(project.id, opts_dict)
         results.append({

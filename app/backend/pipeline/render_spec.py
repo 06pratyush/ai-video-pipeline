@@ -12,7 +12,7 @@ v2 draws a keyframe first, so the two jobs want different words. See :func:`clip
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 from app.backend.pipeline.comfy_client import COMFYUI_URL
@@ -128,9 +128,6 @@ class RenderSpec:
             if sc.index == index:
                 return sc
         raise KeyError(f"no scene {index}")
-
-    def with_backend(self, backend: BackendSpec) -> "RenderSpec":
-        return replace(self, backend=backend)
 
 
 # --------------------------------------------------------------------------- sizes

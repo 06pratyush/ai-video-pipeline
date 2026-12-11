@@ -2,11 +2,10 @@
 Long-form mode — splits scripts longer than ~90 seconds of narration into
 multiple sub-projects that are rendered separately and concatenated at the end.
 
-This keeps VRAM bounded (each chunk is a normal Wan2.1 batch) while supporting
+This keeps VRAM bounded (each chunk is a normal render) while supporting
 videos of any length.
 """
 import re
-from typing import Optional
 
 # Approximate words per minute for TTS playback at speed=1.0
 WORDS_PER_MINUTE = 150
@@ -35,11 +34,9 @@ def split_into_chunks(
     Split a script at sentence boundaries into chunks of ~chunk_words each.
     Merges trailing short chunks into the previous one.
     """
-    # Split on sentence enders, keep the punctuation attached
-    sentences = re.findall(r'[^.!?]+[.!?]+(?:\s+|$)', script.strip())
-    if not sentences:
-        # No sentence terminators — treat the whole thing as one chunk
-        return [script.strip()] if script.strip() else []
+    # Between sentences, keeping the punctuation. Splitting rather than matching: a match
+    # has to describe a whole sentence, and whatever it fails to describe is lost.
+    sentences = [s for s in re.split(r"(?<=[.!?])\s+", script.strip()) if s]
 
     chunks: list[str] = []
     current: list[str] = []
@@ -48,7 +45,7 @@ def split_into_chunks(
     for sent in sentences:
         sent_words = len(sent.split())
         if current_count + sent_words > chunk_words and current:
-            chunks.append("".join(current).strip())
+            chunks.append(" ".join(current))
             current = [sent]
             current_count = sent_words
         else:
@@ -56,7 +53,7 @@ def split_into_chunks(
             current_count += sent_words
 
     if current:
-        chunks.append("".join(current).strip())
+        chunks.append(" ".join(current))
 
     # Merge trailing short chunk into previous
     if len(chunks) >= 2 and len(chunks[-1].split()) < min_words:

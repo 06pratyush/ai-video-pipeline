@@ -1,11 +1,20 @@
 """Skills system endpoints."""
 import json
+import re
 from pathlib import Path
+
 from fastapi import APIRouter, HTTPException
+
+from app.backend.services.paths import SKILLS_DIR, skill_path
 
 router = APIRouter(prefix="/skills", tags=["skills"])
 
-SKILLS_DIR = Path("app/skills")
+
+def _path(skill_id: str) -> Path:
+    try:
+        return skill_path(skill_id)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 @router.get("/")
@@ -22,7 +31,7 @@ def list_skills():
 
 @router.get("/{skill_id}")
 def get_skill(skill_id: str):
-    path = SKILLS_DIR / f"{skill_id}.json"
+    path = _path(skill_id)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found")
     return json.loads(path.read_text(encoding="utf-8"))
@@ -33,7 +42,7 @@ def create_skill(skill: dict):
     skill_id = skill.get("id")
     if not skill_id:
         raise HTTPException(status_code=400, detail="Skill must have an 'id' field")
-    path = SKILLS_DIR / f"{skill_id}.json"
+    path = _path(skill_id)
     if path.exists():
         raise HTTPException(status_code=409, detail=f"Skill '{skill_id}' already exists")
     SKILLS_DIR.mkdir(parents=True, exist_ok=True)
@@ -43,7 +52,7 @@ def create_skill(skill: dict):
 
 @router.put("/{skill_id}")
 def update_skill(skill_id: str, skill: dict):
-    path = SKILLS_DIR / f"{skill_id}.json"
+    path = _path(skill_id)
     skill["id"] = skill_id
     SKILLS_DIR.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(skill, indent=2))
@@ -52,7 +61,7 @@ def update_skill(skill_id: str, skill: dict):
 
 @router.delete("/{skill_id}")
 def delete_skill(skill_id: str):
-    path = SKILLS_DIR / f"{skill_id}.json"
+    path = _path(skill_id)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found")
     path.unlink()
@@ -63,7 +72,7 @@ def delete_skill(skill_id: str):
 def export_skill(skill_id: str):
     """Return a Skill as a downloadable JSON file."""
     from fastapi.responses import FileResponse
-    path = SKILLS_DIR / f"{skill_id}.json"
+    path = _path(skill_id)
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found")
     return FileResponse(
@@ -87,16 +96,16 @@ def import_skill(skill: dict):
             detail=f"Skill missing required fields: {', '.join(missing)}",
         )
 
-    skill_id = skill.get("id") or skill["name"].lower().replace(" ", "-")
-    path = SKILLS_DIR / f"{skill_id}.json"
+    skill_id = skill.get("id") or re.sub(r"[^a-z0-9]+", "-", str(skill["name"]).lower()).strip("-")[:60]
+    path = _path(skill_id)
 
     # Collision handling — suffix with -1, -2, ...
     if path.exists():
         i = 1
-        while (SKILLS_DIR / f"{skill_id}-{i}.json").exists():
+        while _path(f"{skill_id}-{i}").exists():
             i += 1
         skill_id = f"{skill_id}-{i}"
-        path = SKILLS_DIR / f"{skill_id}.json"
+        path = _path(skill_id)
 
     skill["id"] = skill_id
     skill.setdefault("voice_speed", 1.0)
