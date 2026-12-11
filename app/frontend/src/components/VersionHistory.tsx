@@ -1,6 +1,10 @@
 import { useEffect, useState } from 'react'
 import { api, ProjectVersion } from '@/api/backend'
 import { useActiveProject, useProjectStore } from '@/stores/projectStore'
+import EmptyState from './EmptyState'
+import Icon from './Icon'
+import Modal from './Modal'
+import { alertDialog, confirmDialog, promptDialog } from './dialogs'
 
 export default function VersionHistory({ onClose }: { onClose: () => void }) {
   const project = useActiveProject()
@@ -24,137 +28,98 @@ export default function VersionHistory({ onClose }: { onClose: () => void }) {
   if (!project) return null
 
   const handleSnapshot = async () => {
+    const label = await promptDialog('Save a snapshot', 'Label (optional)')
+    if (label === null) return
     setBusy('new')
     try {
-      await api.versions.create(project.id, prompt('Optional label?') || undefined)
+      await api.versions.create(project.id, label.trim() || undefined)
       await load()
-    } catch {}
+    } catch (e) { alertDialog('The snapshot was not saved', String(e)) }
     setBusy(null)
   }
 
   const handleRestore = async (v: ProjectVersion) => {
-    if (!confirm(`Restore project to v${v.version_num}? Current scenes will be overwritten with snapshot prompts.`)) return
+    if (!await confirmDialog(`Restore version ${v.version_num}?`,
+      'The current scenes will be overwritten with the prompts from this snapshot.', { confirm: 'Restore' })) return
     setBusy(v.id)
     try {
       await api.versions.restore(project.id, v.id)
       await fetchProjects()
       await fetchScenes(project.id)
-    } catch {}
+    } catch (e) { alertDialog('The version was not restored', String(e)) }
     setBusy(null)
   }
 
   const handleDelete = async (v: ProjectVersion) => {
-    if (!confirm(`Delete version v${v.version_num}? The archived video file will also be deleted.`)) return
-    await api.versions.delete(project.id, v.id)
-    await load()
+    if (!await confirmDialog(`Delete version ${v.version_num}?`,
+      'Its archived video file will be deleted too. This cannot be undone.', { confirm: 'Delete version', danger: true })) return
+    try {
+      await api.versions.delete(project.id, v.id)
+      await load()
+    } catch (e) { alertDialog('The version was not deleted', String(e)) }
   }
 
   return (
-    <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-6">
-      <div className="bg-bg-surface border border-border-base rounded-card w-full max-w-2xl max-h-[80vh] flex flex-col shadow-2xl">
-
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border-subtle">
-          <div>
-            <h2 className="text-sm font-semibold text-text-primary">Version History — {project.name}</h2>
-            <p className="text-xs text-text-muted mt-0.5">Snapshots are auto-saved after every successful render</p>
-          </div>
-          <div className="flex items-center gap-3">
-            <button
-              className="btn-primary text-xs px-3 py-1.5"
-              disabled={busy === 'new'}
-              onClick={handleSnapshot}
-            >
-              {busy === 'new' ? 'Saving…' : '+ Snapshot now'}
-            </button>
-            <button className="text-text-muted hover:text-text-primary text-lg" onClick={onClose}>✕</button>
-          </div>
-        </div>
-
-        <div className="flex-1 overflow-y-auto p-4">
-          {loading && <p className="text-sm text-text-muted text-center mt-8">Loading…</p>}
-          {!loading && versions.length === 0 && (
-            <p className="text-sm text-text-disabled text-center mt-10">
-              No versions yet. Run a generation or click "Snapshot now" to create one.
-            </p>
-          )}
-          <div className="space-y-2">
-            {versions.map((v) => {
-              const isOpen = expanded === v.id
-              const scenes = v.snapshot.scenes ?? []
-              return (
-                <div key={v.id} className="rounded-lg bg-bg-raised border border-border-subtle">
-                  <div className="flex items-start gap-3 px-3 py-2.5">
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-sm font-medium text-text-primary">
-                          v{v.version_num}
-                        </span>
-                        {v.label && (
-                          <span className="text-xs text-text-muted truncate">— {v.label}</span>
-                        )}
-                      </div>
-                      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-text-disabled mt-0.5">
-                        <span>{new Date(v.created_at).toLocaleString()}</span>
-                        {v.duration && <span>{v.duration}s</span>}
-                        <span>{scenes.length} scenes</span>
-                        {v.snapshot.skill_id && <span>skill: {v.snapshot.skill_id}</span>}
-                        {v.final_path && <span className="text-success">archived</span>}
-                      </div>
-                    </div>
-                    <div className="flex flex-col gap-1 shrink-0 items-end">
-                      <div className="flex gap-1">
-                        <button
-                          className="text-xs px-2 py-1 text-text-muted hover:text-text-primary border border-border-subtle hover:border-border-base rounded transition-colors"
-                          onClick={() => setExpanded(isOpen ? null : v.id)}
-                        >
-                          {isOpen ? 'Hide' : 'Details'}
-                        </button>
-                        <button
-                          className="text-xs px-2 py-1 text-accent hover:text-accent/80 border border-accent/30 hover:border-accent rounded transition-colors disabled:opacity-50"
-                          disabled={busy === v.id}
-                          onClick={() => handleRestore(v)}
-                        >
-                          Restore
-                        </button>
-                        <button
-                          className="text-xs px-2 py-1 text-text-disabled hover:text-error transition-colors"
-                          onClick={() => handleDelete(v)}
-                        >
-                          ✕
-                        </button>
-                      </div>
-                    </div>
+    <Modal title={`Version history · ${project.name}`} subtitle="A snapshot is saved after every successful render" onClose={onClose}
+      actions={
+        <button className="btn-primary btn-sm" disabled={busy === 'new'} onClick={handleSnapshot}>
+          <Icon name="plus" size={14} />{busy === 'new' ? 'Saving…' : 'Snapshot now'}
+        </button>
+      }>
+      {loading && <p className="text-text-secondary text-center py-8">Loading…</p>}
+      {!loading && versions.length === 0 && (
+        <EmptyState icon="history" title="No versions yet" body="Render the project, or take a snapshot now." />
+      )}
+      <div className="flex flex-col gap-2">
+        {versions.map((v) => {
+          const isOpen = expanded === v.id
+          const scenes = v.snapshot.scenes ?? []
+          return (
+            <div key={v.id} className="rounded-lg bg-bg-surface border border-border-subtle">
+              <div className="flex items-center gap-2 p-3">
+                <div className="flex-1 min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="font-mono font-medium">v{v.version_num}</span>
+                    {v.label && <span className="text-text-secondary truncate">{v.label}</span>}
+                    {v.final_path && <span className="badge-success"><Icon name="check" size={12} />Archived</span>}
                   </div>
-                  {isOpen && (
-                    <div className="px-3 pb-3 pt-1 border-t border-border-subtle text-xs text-text-muted space-y-2">
-                      {v.snapshot.script && (
-                        <div>
-                          <span className="text-text-disabled uppercase tracking-wider">Script</span>
-                          <p className="font-mono text-text-secondary mt-0.5 leading-relaxed line-clamp-4">
-                            {v.snapshot.script}
-                          </p>
-                        </div>
-                      )}
-                      {scenes.length > 0 && (
-                        <div>
-                          <span className="text-text-disabled uppercase tracking-wider">Scenes</span>
-                          <ol className="mt-0.5 space-y-1 list-decimal list-inside">
-                            {scenes.map((s) => (
-                              <li key={s.index} className="text-text-secondary leading-snug line-clamp-2">
-                                {s.prompt}
-                              </li>
-                            ))}
-                          </ol>
-                        </div>
-                      )}
+                  <div className="flex flex-wrap gap-x-3 text-xs text-text-secondary mt-0.5">
+                    <span>{new Date(v.created_at).toLocaleString()}</span>
+                    {v.duration && <span>{v.duration}s</span>}
+                    <span>{scenes.length} scenes</span>
+                    {v.snapshot.skill_id && <span>{v.snapshot.skill_id}</span>}
+                  </div>
+                </div>
+                <button className="btn-ghost btn-sm" aria-expanded={isOpen} onClick={() => setExpanded(isOpen ? null : v.id)}>
+                  {isOpen ? 'Hide' : 'Details'}
+                </button>
+                <button className="btn-secondary btn-sm" disabled={busy === v.id} onClick={() => handleRestore(v)}>Restore</button>
+                <button className="icon-btn icon-btn-danger" aria-label={`Delete version ${v.version_num}`} onClick={() => handleDelete(v)}>
+                  <Icon name="trash" />
+                </button>
+              </div>
+              {isOpen && (
+                <div className="px-3 pb-3 pt-2 border-t border-border-subtle text-xs text-text-secondary flex flex-col gap-3">
+                  {v.snapshot.script && (
+                    <div>
+                      <h4 className="group-label">Script</h4>
+                      <p className="mt-1 leading-relaxed line-clamp-4">{v.snapshot.script}</p>
+                    </div>
+                  )}
+                  {scenes.length > 0 && (
+                    <div>
+                      <h4 className="group-label">Scenes</h4>
+                      <ol className="mt-1 flex flex-col gap-1 list-decimal list-inside">
+                        {scenes.map((s) => <li key={s.index} className="line-clamp-2">{s.prompt}</li>)}
+                      </ol>
                     </div>
                   )}
                 </div>
-              )
-            })}
-          </div>
-        </div>
+              )}
+            </div>
+          )
+        })}
       </div>
-    </div>
+    </Modal>
   )
 }

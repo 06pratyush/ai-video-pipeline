@@ -1,143 +1,121 @@
-import { useState } from 'react'
 import { useProjectStore } from '@/stores/projectStore'
-import { Project } from '@/api/backend'
+import { useQueueStore } from '@/stores/queueStore'
+import { Project, SystemStatus } from '@/api/backend'
+import type { Tool } from '@/App'
+import Icon, { IconName } from './Icon'
+import { alertDialog, confirmDialog } from './dialogs'
 
-export default function ProjectLibrary({
-  onNewProject, onOpenModels, onOpenTemplates, onOpenBatch, onOpenLongForm,
-}: {
-  onNewProject: () => void
-  onOpenModels: () => void
-  onOpenTemplates: () => void
-  onOpenBatch: () => void
-  onOpenLongForm: () => void
+const TOOLS: { tool: Tool; label: string; icon: IconName; tile: string }[] = [
+  { tool: 'models',    label: 'Models',    icon: 'models',    tile: 'linear-gradient(180deg, #5AA8E8, #2670AD)' },
+  { tool: 'templates', label: 'Templates', icon: 'templates', tile: 'linear-gradient(180deg, #8FC8F2, #3B8ED6)' },
+  { tool: 'batch',     label: 'Batch',     icon: 'batch',     tile: 'linear-gradient(180deg, #8A9AAC, #536477)' },
+  { tool: 'longform',  label: 'Long-form', icon: 'longform',  tile: 'linear-gradient(180deg, #2E5E92, #172B42)' },
+]
+
+export default function ProjectLibrary({ onOpen, systemStatus }: {
+  onOpen: (t: Tool) => void; systemStatus: SystemStatus | null
 }) {
   const { projects, activeProjectId, setActiveProject, deleteProject } = useProjectStore()
-  const [search, setSearch] = useState('')
-  const [confirmDelete, setConfirmDelete] = useState<string | null>(null)
 
-  const filtered = projects.filter(
-    (p) =>
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.topic.toLowerCase().includes(search.toLowerCase())
-  )
+  const handleDelete = async (p: Project) => {
+    if (!await confirmDialog(`Delete "${p.name}"?`, 'This cannot be undone.', { confirm: 'Delete project', danger: true })) return
+    try { await deleteProject(p.id) } catch (e) { alertDialog('The project was not deleted', String(e)) }
+  }
 
   return (
-    <aside className="w-56 shrink-0 flex flex-col border-r border-border-subtle bg-bg-surface h-full">
-      {/* Search */}
-      <div className="p-3 border-b border-border-subtle">
-        <input
-          className="input text-xs py-1.5"
-          placeholder="Search projects…"
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-        />
+    <aside className="w-64 shrink-0 relative flex flex-col border-r border-border-subtle">
+      {/* The Arctic backdrop, under a veil dense enough to keep the text at AA. */}
+      <div aria-hidden="true" className="absolute inset-0 overflow-hidden">
+        <div className="absolute inset-0" style={{ background: 'linear-gradient(180deg, #7FA8D2 0%, #C4D9EE 45%, #9DB8D6 100%)' }} />
+        <div className="absolute top-[120px] -right-[90px] w-[300px] h-[900px]" style={{
+          borderRadius: '160px 0 0 0', transform: 'rotate(8deg)',
+          background: 'repeating-linear-gradient(90deg, rgba(255,255,255,.35) 0 1px, transparent 1px 26px), repeating-linear-gradient(180deg, rgba(255,255,255,.22) 0 1px, transparent 1px 40px), linear-gradient(160deg, #5E86B3 0%, #2E527D 55%, #1B3557 100%)',
+        }} />
+        <div className="frost !absolute inset-0" style={{ background: 'var(--side-veil)' }} />
       </div>
 
-      {/* Project list */}
-      <div className="flex-1 overflow-y-auto py-1">
-        {filtered.length === 0 && (
-          <p className="text-xs text-text-disabled text-center mt-8 px-4">
-            {search ? 'No matches' : 'No projects yet'}
-          </p>
-        )}
-        {filtered.map((p) => (
-          <ProjectRow
-            key={p.id}
-            project={p}
-            active={p.id === activeProjectId}
-            onSelect={() => setActiveProject(p.id)}
-            onDelete={() => setConfirmDelete(p.id)}
-          />
-        ))}
-      </div>
-
-      {/* Footer actions */}
-      <div className="p-3 border-t border-border-subtle flex flex-col gap-2">
-        <button className="btn-primary w-full text-xs py-2" onClick={onNewProject}>
-          + New Project
+      <div className="relative flex flex-col flex-1 min-h-0 gap-1 px-3 py-4">
+        <button className="btn-secondary w-full mb-3" onClick={() => onOpen('new')}>
+          <Icon name="plus" />New project
         </button>
-        <div className="grid grid-cols-2 gap-1.5">
-          <FooterButton label="Templates" onClick={onOpenTemplates} />
-          <FooterButton label="Batch"     onClick={onOpenBatch} />
-          <FooterButton label="Long-form" onClick={onOpenLongForm} />
-          <FooterButton label="Models"    onClick={onOpenModels} />
-        </div>
-      </div>
 
-      {/* Delete confirm dialog */}
-      {confirmDelete && (
-        <DeleteDialog
-          project={projects.find((p) => p.id === confirmDelete)!}
-          onConfirm={async () => {
-            await deleteProject(confirmDelete)
-            setConfirmDelete(null)
-          }}
-          onCancel={() => setConfirmDelete(null)}
-        />
-      )}
+        <div className="group-label px-3 pb-1">Projects</div>
+        <div className="flex-1 min-h-0 overflow-y-auto flex flex-col gap-1">
+          {projects.length === 0 && <p className="px-3 py-2 text-xs text-text-secondary">No projects yet</p>}
+          {projects.map((p) => (
+            <ProjectRow key={p.id} project={p} active={p.id === activeProjectId}
+              onSelect={() => setActiveProject(p.id)} onDelete={() => handleDelete(p)} />
+          ))}
+        </div>
+
+        <div className="group-label px-3 pt-4 pb-1">Tools</div>
+        {TOOLS.map((t) => (
+          <button key={t.tool} onClick={() => onOpen(t.tool)} className="side-row flex items-center gap-3 h-10 px-3 text-left shrink-0">
+            <span className="grid place-items-center w-7 h-7 rounded-[7px] text-white shrink-0" style={{
+              background: t.tile,
+              boxShadow: 'inset 0 1px 0 rgba(255,255,255,.35), inset 0 -1px 0 rgba(0,0,0,.15), 0 1px 2px rgba(0,0,0,.25)',
+            }}><Icon name={t.icon} /></span>
+            {t.label}
+          </button>
+        ))}
+
+        {systemStatus && <Services status={systemStatus} />}
+      </div>
     </aside>
   )
 }
 
-function FooterButton({ label, onClick }: { label: string; onClick: () => void }) {
+function Services({ status }: { status: SystemStatus }) {
+  const rows: { name: string; icon: IconName; up: boolean; off: string }[] = [
+    { name: 'Ollama',  icon: 'script', up: status.services.ollama.running,  off: 'not running' },
+    { name: 'ComfyUI', icon: 'frames', up: status.services.comfyui.running, off: 'starts with the first render' },
+  ]
   return (
-    <button
-      className="w-full text-xs py-1.5 text-text-muted hover:text-text-secondary border border-border-subtle hover:border-border-base rounded transition-colors"
-      onClick={onClick}
-    >
-      {label}
-    </button>
-  )
-}
-
-function ProjectRow({
-  project, active, onSelect, onDelete,
-}: { project: Project; active: boolean; onSelect: () => void; onDelete: () => void }) {
-  const statusColor: Record<string, string> = {
-    idle:    'bg-text-disabled',
-    queued:  'bg-warning',
-    running: 'bg-info animate-pulse',
-    done:    'bg-success',
-    error:   'bg-error',
-  }
-
-  return (
-    <div
-      className={`group flex items-start gap-2 px-3 py-2.5 cursor-pointer transition-colors
-        ${active ? 'bg-accent/10 border-r-2 border-accent' : 'hover:bg-bg-overlay'}`}
-      onClick={onSelect}
-    >
-      <span className={`status-dot mt-1.5 shrink-0 ${statusColor[project.status] ?? 'bg-text-disabled'}`} />
-      <div className="flex-1 min-w-0">
-        <div className="text-xs font-medium text-text-primary truncate">{project.name}</div>
-        <div className="text-xs text-text-muted truncate">{project.topic}</div>
-        <div className="text-xs text-text-disabled mt-0.5">
-          {new Date(project.created_at).toLocaleDateString()}
-        </div>
-      </div>
-      <button
-        className="opacity-0 group-hover:opacity-100 text-text-disabled hover:text-error transition-all p-0.5"
-        onClick={(e) => { e.stopPropagation(); onDelete() }}
-      >
-        ✕
-      </button>
+    <div className="glass !rounded-card mt-3 flex items-center gap-2.5 px-3 py-2.5 text-xs shrink-0">
+      <span className="flex-1 font-medium">Services</span>
+      {rows.map((r) => {
+        const tip = `${r.name} · ${r.up ? 'running' : r.off}`
+        return (
+          <span key={r.name} className="tip tip-t tip-r relative grid place-items-center w-7 h-7 rounded-lg bg-bg-overlay text-text-secondary"
+            tabIndex={0} role="img" data-tip={tip} aria-label={tip}>
+            <Icon name={r.icon} />
+            <span className={`absolute -right-0.5 -bottom-0.5 w-2 h-2 rounded-full ${r.up ? 'bg-success' : 'border-[1.5px] border-text-disabled bg-bg-surface'}`} />
+          </span>
+        )
+      })}
     </div>
   )
 }
 
-function DeleteDialog({ project, onConfirm, onCancel }: {
-  project: Project; onConfirm: () => void; onCancel: () => void
+const STATUS: Record<Project['status'], { label: string; cls: string }> = {
+  idle:      { label: 'Draft',      cls: '' },
+  queued:    { label: 'Queued',     cls: '' },
+  running:   { label: 'Generating', cls: 'text-accent' },
+  done:      { label: 'Rendered',   cls: 'text-success' },
+  error:     { label: 'Failed',     cls: 'text-error' },
+  cancelled: { label: 'Cancelled',  cls: '' },
+}
+
+function ProjectRow({ project, active, onSelect, onDelete }: {
+  project: Project; active: boolean; onSelect: () => void; onDelete: () => void
 }) {
+  const live = useQueueStore((s) => s.progress[project.id])
+  const status = STATUS[project.status] ?? STATUS.idle
+  const pct = project.status === 'running' && live ? Math.round(live.progress * 100) : null
+
   return (
-    <div className="absolute inset-0 bg-black/60 flex items-center justify-center z-50">
-      <div className="bg-bg-surface border border-border-base rounded-card p-5 w-72 shadow-2xl">
-        <p className="text-sm text-text-primary mb-1">Delete "{project.name}"?</p>
-        <p className="text-xs text-text-muted mb-5">This cannot be undone.</p>
-        <div className="flex gap-2 justify-end">
-          <button className="btn-ghost text-xs" onClick={onCancel}>Cancel</button>
-          <button className="btn-danger text-xs" onClick={onConfirm}>Delete</button>
-        </div>
-      </div>
+    <div className={`side-row group flex items-center shrink-0 ${active ? 'is-active' : ''}`}>
+      <button onClick={onSelect} aria-current={active} title={project.name} className="flex-1 min-w-0 min-h-12 px-3 py-1.5 text-left rounded-lg">
+        <span className="block font-medium truncate">{project.name}</span>
+        <span className="flex items-center gap-1 text-xs text-text-secondary">
+          <Icon name="scenes" size={12} />{project.num_scenes}
+          <span aria-hidden="true">·</span>
+          <span className={status.cls}>{status.label}{pct !== null && ` ${pct}%`}</span>
+        </span>
+        {pct !== null && <span className="bar !h-1 block mt-1"><span className="block" style={{ width: `${pct}%` }} /></span>}
+      </button>
+      <button className="icon-btn icon-btn-danger mr-1 opacity-0 group-hover:opacity-100 focus-visible:opacity-100"
+        aria-label={`Delete ${project.name}`} onClick={onDelete}><Icon name="trash" /></button>
     </div>
   )
 }

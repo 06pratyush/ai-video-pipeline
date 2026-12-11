@@ -1,6 +1,9 @@
 import { useState, useEffect } from 'react'
 import { api, BatchItem, Template, RenderOpts } from '@/api/backend'
 import { useProjectStore } from '@/stores/projectStore'
+import Icon from './Icon'
+import Modal from './Modal'
+import QualityChips, { QualityKey } from './QualityChips'
 
 interface BatchRow {
   name: string
@@ -59,118 +62,51 @@ export default function BatchModal({ onClose }: { onClose: () => void }) {
     }
   }
 
-  const toggle = (key: keyof RenderOpts) =>
+  const toggle = (key: QualityKey) =>
     setOpts((o) => ({ ...o, [key]: !o[key] }))
 
   return (
-    <div className="fixed inset-0 bg-black/70 z-50 flex items-center justify-center p-6">
-      <div className="bg-bg-surface border border-border-base rounded-card w-full max-w-3xl max-h-[85vh] flex flex-col shadow-2xl">
+    <Modal title="Batch" subtitle="Queue several projects to render one after another" width="max-w-3xl" onClose={onClose}
+      footer={<>
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-primary" disabled={submitting || validRows.length === 0} onClick={submit}>
+          {submitting ? 'Queuing…' : `Queue ${validRows.length} project${validRows.length === 1 ? '' : 's'}`}
+        </button>
+      </>}>
+      <div className="flex flex-col gap-5">
+        {templates.length > 0 && (
+          <label className="field-label flex flex-col gap-1">Template (optional)
+            <select className="input" value={templateId} onChange={(e) => setTemplateId(e.target.value)}>
+              <option value="">None, use defaults</option>
+              {templates.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+        )}
 
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border-subtle">
-          <div>
-            <h2 className="text-sm font-semibold text-text-primary">Batch Generation</h2>
-            <p className="text-xs text-text-muted mt-0.5">Queue multiple projects to render sequentially</p>
+        <div>
+          <div className="flex items-center justify-between mb-2">
+            <span className="field-label">Projects ({validRows.length} of {rows.length} ready)</span>
+            <button className="btn-ghost btn-sm" onClick={addRow}><Icon name="plus" size={14} />Add row</button>
           </div>
-          <button className="text-text-muted hover:text-text-primary text-lg" onClick={onClose}>✕</button>
+          <div className="flex flex-col gap-2">
+            {rows.map((row, i) => (
+              <div key={i} className="grid grid-cols-[1fr_1fr_2fr_auto] gap-2 items-start">
+                <input className="input" placeholder="Name" aria-label={`Name of project ${i + 1}`} value={row.name}
+                  onChange={(e) => updateRow(i, { name: e.target.value })} />
+                <input className="input" placeholder="topic-slug" aria-label={`Topic of project ${i + 1}`} value={row.topic}
+                  onChange={(e) => updateRow(i, { topic: e.target.value.replace(/\s+/g, '-').toLowerCase() })} />
+                <textarea className="input h-16 resize-none" placeholder="Script narration…" aria-label={`Script of project ${i + 1}`}
+                  value={row.script} onChange={(e) => updateRow(i, { script: e.target.value })} />
+                <button className="icon-btn icon-btn-danger mt-0.5" aria-label={`Remove row ${i + 1}`}
+                  onClick={() => delRow(i)} disabled={rows.length === 1}><Icon name="close" /></button>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-
-          {/* Template selector */}
-          {templates.length > 0 && (
-            <div>
-              <label className="text-xs font-medium text-text-secondary uppercase tracking-wider block mb-1.5">
-                Apply Template (optional)
-              </label>
-              <select
-                className="input text-sm"
-                value={templateId}
-                onChange={(e) => setTemplateId(e.target.value)}
-              >
-                <option value="">— None — use defaults —</option>
-                {templates.map((t) => (
-                  <option key={t.id} value={t.id}>{t.name}</option>
-                ))}
-              </select>
-            </div>
-          )}
-
-          {/* Rows */}
-          <div>
-            <div className="flex items-center justify-between mb-2">
-              <label className="text-xs font-medium text-text-secondary uppercase tracking-wider">
-                Projects ({validRows.length} / {rows.length} ready)
-              </label>
-              <button className="text-xs text-accent hover:text-accent/80" onClick={addRow}>+ Add row</button>
-            </div>
-            <div className="space-y-3">
-              {rows.map((row, i) => (
-                <div key={i} className="grid grid-cols-12 gap-2 items-start">
-                  <input
-                    className="input text-xs col-span-3 py-1.5"
-                    placeholder="Name"
-                    value={row.name}
-                    onChange={(e) => updateRow(i, { name: e.target.value })}
-                  />
-                  <input
-                    className="input text-xs col-span-3 py-1.5"
-                    placeholder="topic-slug"
-                    value={row.topic}
-                    onChange={(e) => updateRow(i, { topic: e.target.value.replace(/\s+/g, '-').toLowerCase() })}
-                  />
-                  <textarea
-                    className="input text-xs col-span-5 py-1.5 h-12 resize-none font-mono"
-                    placeholder="Script narration…"
-                    value={row.script}
-                    onChange={(e) => updateRow(i, { script: e.target.value })}
-                  />
-                  <button
-                    className="col-span-1 text-text-disabled hover:text-error transition-colors text-sm py-1.5"
-                    onClick={() => delRow(i)}
-                    disabled={rows.length === 1}
-                  >
-                    ✕
-                  </button>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          {/* Render opts */}
-          <div>
-            <label className="text-xs font-medium text-text-secondary uppercase tracking-wider block mb-2">
-              Quality (applied to all projects)
-            </label>
-            <div className="flex flex-wrap gap-2">
-              {(['subtitles', 'music', 'interpolation', 'upscaling'] as const).map((k) => (
-                <button
-                  key={k}
-                  onClick={() => toggle(k)}
-                  className={`text-xs px-3 py-1.5 rounded border capitalize transition-colors
-                    ${opts[k]
-                      ? 'border-accent bg-accent/10 text-text-primary'
-                      : 'border-border-subtle bg-bg-raised text-text-muted hover:border-border-base'}`}
-                >
-                  {k}
-                </button>
-              ))}
-            </div>
-          </div>
-
-          {error && <p className="text-xs text-error">{error}</p>}
-        </div>
-
-        <div className="flex justify-end gap-2 px-5 py-3 border-t border-border-subtle">
-          <button className="btn-ghost text-sm" onClick={onClose}>Cancel</button>
-          <button
-            className="btn-primary text-sm"
-            disabled={submitting || validRows.length === 0}
-            onClick={submit}
-          >
-            {submitting ? 'Queuing…' : `Queue ${validRows.length} project${validRows.length === 1 ? '' : 's'}`}
-          </button>
-        </div>
+        <QualityChips label="Quality, for every project" opts={opts} onToggle={toggle} />
+        {error && <p role="alert" className="text-xs text-error">{error}</p>}
       </div>
-    </div>
+    </Modal>
   )
 }

@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
+import Icon, { IconName } from './Icon'
+import Logo, { MiniLoader } from './Logo'
 
 export interface SetupMessage {
   step: string
@@ -56,7 +58,7 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
 
   // Subscribe to IPC events from Electron main process
   useEffect(() => {
-    const api = (window as Window & typeof globalThis & { electronAPI?: ElectronSetupAPI }).electronAPI
+    const api = window.electronAPI
     if (!api?.onSetupMessage) {
       // In browser dev mode — simulate a fast "already set up" flow
       simulateDev(setSteps, setProgress, setComplete, onComplete)
@@ -107,7 +109,7 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
     setRetrying(true)
     setFatal(null)
     setSteps((prev) => prev.map((s) => ({ ...s, status: s.status === 'error' ? 'waiting' : s.status })))
-    const api = (window as Window & typeof globalThis & { electronAPI?: ElectronSetupAPI }).electronAPI
+    const api = window.electronAPI
     api?.startSetup()
     setRetrying(false)
   }
@@ -116,102 +118,70 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
   const doneCount  = steps.filter((s) => s.status === 'done' || s.status === 'skip').length
 
   return (
-    <div className="flex flex-col h-full bg-bg-base animate-fade-in">
-      {/* Header */}
-      <div className="drag-region flex items-center justify-between px-6 py-4 border-b border-border-subtle">
-        <div className="flex items-center gap-3 no-drag">
-          <div className="w-8 h-8 rounded-lg bg-accent/20 flex items-center justify-center text-lg">🎬</div>
-          <div>
-            <div className="text-sm font-semibold text-text-primary">AI Video Studio</div>
-            <div className="text-xs text-text-muted">First-run setup</div>
-          </div>
-        </div>
-        <div className="no-drag text-xs text-text-muted">
-          {complete ? 'Complete!' : `${doneCount} / ${steps.length} steps`}
-        </div>
-      </div>
+    <div className="flex flex-col h-full animate-fade-in" style={{ background: 'var(--ambient)' }}>
+      <header className="drag-region frost flex items-center gap-2.5 h-12 px-4 shrink-0"
+        style={{
+          background: 'var(--titlebar)', borderBottom: '1px solid var(--hairline)',
+          paddingLeft: window.electronAPI?.platform === 'darwin' ? 84 : 16,
+          paddingRight: window.electronAPI?.platform === 'win32' ? 'calc(100vw - env(titlebar-area-width, 100vw) + 12px)' : 16,
+        }}>
+        <Logo />
+        <span className="font-semibold">AI Video Studio</span>
+        <span className="text-text-secondary">First-run setup</span>
+        <span className="ml-auto font-mono text-xs text-text-secondary">
+          {complete ? 'Complete' : `${doneCount} / ${steps.length} steps`}
+        </span>
+      </header>
 
       <div className="flex-1 flex min-h-0">
-        {/* Steps panel */}
-        <div className="w-72 border-r border-border-subtle flex flex-col overflow-y-auto py-4 px-3 gap-1">
-          {steps.map((step) => (
-            <StepRow key={step.id} step={step} />
-          ))}
-        </div>
+        <ol className="w-72 shrink-0 border-r border-border-subtle bg-bg-surface overflow-y-auto p-3 flex flex-col gap-1">
+          {steps.map((step) => <StepRow key={step.id} step={step} />)}
+        </ol>
 
-        {/* Detail panel */}
-        <div className="flex-1 flex flex-col p-6 min-w-0">
-
-          {/* Progress bar */}
-          <div className="mb-6">
-            <div className="flex justify-between text-xs text-text-muted mb-1.5">
-              <span>{complete ? 'Setup complete!' : activeStep ? activeStep.label : 'Preparing...'}</span>
-              <span>{progress}%</span>
+        <div className="flex-1 flex flex-col gap-4 p-6 min-w-0 overflow-y-auto">
+          <div>
+            <div className="flex justify-between gap-4 mb-2">
+              <h1 className="text-xl font-semibold">
+                {complete ? 'All set' : fatal ? 'Setup stopped' : activeStep ? activeStep.label : 'Getting ready'}
+              </h1>
+              <span className="font-mono tabular-nums">{progress}%</span>
             </div>
-            <div className="w-full bg-bg-muted rounded-full h-2">
-              <div
-                className={`h-2 rounded-full transition-all duration-700 ${complete ? 'bg-success' : 'bg-accent'}`}
-                style={{ width: `${progress}%` }}
-              />
-            </div>
+            <div className="bar !h-2"><div style={{ width: `${progress}%` }} /></div>
           </div>
 
-          {/* Active step detail */}
-          {activeStep && (
-            <div className="card mb-4 animate-fade-in">
-              <div className="text-sm font-medium text-text-primary mb-1">{activeStep.label}</div>
-              <div className="text-xs text-text-secondary">{activeStep.message}</div>
-              {activeStep.detail && (
-                <div className="text-xs text-text-muted mt-1 font-mono">{activeStep.detail}</div>
-              )}
+          {activeStep && !fatal && (
+            <div className="card flex gap-3">
+              <MiniLoader size={20} />
+              <div className="min-w-0">
+                <p>{activeStep.message || 'Working…'}</p>
+                {activeStep.detail && <p className="font-mono text-xs text-text-secondary mt-1 break-words">{activeStep.detail}</p>}
+              </div>
             </div>
           )}
 
-          {/* Fatal error */}
           {fatal && (
-            <div className="card border-error/30 mb-4 animate-slide-up">
-              <div className="flex items-center gap-2 mb-2">
-                <span className="text-error">✗</span>
-                <span className="text-sm font-medium text-error">Setup failed</span>
-              </div>
-              <p className="text-xs text-text-muted mb-4">{fatal}</p>
-              <button
-                className="btn-primary text-sm"
-                onClick={handleRetry}
-                disabled={retrying}
-              >
-                {retrying ? 'Retrying...' : '↺ Retry Setup'}
+            <div role="alert" className="rounded-card p-4 bg-error-soft border border-error/30">
+              <p className="flex items-center gap-2 font-medium text-error"><Icon name="alert" />Setup failed</p>
+              <p className="text-[13px] text-text-secondary mt-1 mb-4 break-words">{fatal}</p>
+              <button className="btn-primary" onClick={handleRetry} disabled={retrying}>
+                <Icon name="reset" />{retrying ? 'Retrying…' : 'Try again'}
               </button>
             </div>
           )}
 
-          {/* Complete message */}
           {complete && (
-            <div className="card border-success/30 mb-4 animate-slide-up">
-              <div className="flex items-center gap-2">
-                <span className="text-success text-lg">✓</span>
-                <span className="text-sm font-medium text-text-primary">
-                  Setup complete — launching AI Video Studio…
-                </span>
-              </div>
+            <div className="rounded-card p-4 bg-success-soft flex items-center gap-2 font-medium text-success">
+              <Icon name="check" />Setup complete. Opening the studio…
             </div>
           )}
 
-          {/* Log toggle */}
           <div className="mt-auto">
-            <button
-              className="text-xs text-text-muted hover:text-text-secondary transition-colors flex items-center gap-1"
-              onClick={() => setShowLogs((v) => !v)}
-            >
-              <span>{showLogs ? '▼' : '▶'}</span>
-              <span>Installation log {showLogs ? '(hide)' : '(show)'}</span>
+            <button className="btn-ghost btn-sm -ml-3" aria-expanded={showLogs} onClick={() => setShowLogs((v) => !v)}>
+              <Icon name="chevron" size={14} className={showLogs ? 'rotate-90' : ''} />Installation log
             </button>
-
             {showLogs && (
-              <div className="mt-2 bg-bg-raised border border-border-subtle rounded-lg p-3 h-40 overflow-y-auto font-mono text-xs text-text-muted">
-                {logs.map((line, i) => (
-                  <div key={i} className="leading-5">{line}</div>
-                ))}
+              <div className="mt-2 card !p-3 h-40 overflow-y-auto font-mono text-xs text-text-secondary">
+                {logs.map((line, i) => <div key={i} className="leading-5 break-words">{line}</div>)}
                 {logs.length === 0 && <div className="text-text-disabled">No log output yet…</div>}
                 <div ref={logsEndRef} />
               </div>
@@ -223,37 +193,29 @@ export default function SetupScreen({ onComplete }: { onComplete: () => void }) 
   )
 }
 
-function StepRow({ step }: { step: StepState }) {
-  const icons: Record<string, string> = {
-    waiting: '○',
-    running: '◌',
-    done:    '✓',
-    error:   '✗',
-    skip:    '–',
-  }
-  const colors: Record<string, string> = {
-    waiting: 'text-text-disabled',
-    running: 'text-accent animate-pulse',
-    done:    'text-success',
-    error:   'text-error',
-    skip:    'text-text-disabled',
-  }
+const STEP_ICON: Partial<Record<StepState['status'], { name: IconName; cls: string }>> = {
+  done:  { name: 'check', cls: 'text-success' },
+  skip:  { name: 'check', cls: 'text-text-disabled' },
+  error: { name: 'alert', cls: 'text-error' },
+}
 
+function StepRow({ step }: { step: StepState }) {
+  const icon = STEP_ICON[step.status]
+  const running = step.status === 'running'
   return (
-    <div className={`flex items-start gap-2.5 px-2 py-1.5 rounded-md
-      ${step.status === 'running' ? 'bg-accent/5' : ''}`}>
-      <span className={`text-xs mt-0.5 w-3 shrink-0 ${colors[step.status]}`}>
-        {icons[step.status]}
+    <li className={`flex items-start gap-3 px-3 py-2 rounded-lg ${running ? 'bg-accent-soft' : ''}`}>
+      <span className="w-4 h-5 grid place-items-center shrink-0">
+        {running ? <MiniLoader />
+          : icon ? <Icon name={icon.name} className={icon.cls} />
+          : <span className="w-2 h-2 rounded-full border-[1.5px] border-text-disabled" />}
       </span>
       <div className="min-w-0">
-        <div className={`text-xs ${step.status === 'waiting' ? 'text-text-disabled' : 'text-text-secondary'}`}>
-          {step.label}
-        </div>
+        <div className={`text-[13px] ${running ? 'font-medium' : step.status === 'waiting' ? 'text-text-secondary' : ''}`}>{step.label}</div>
         {step.message && step.status !== 'waiting' && (
-          <div className="text-xs text-text-muted truncate mt-0.5">{step.message}</div>
+          <div className="text-xs text-text-secondary truncate" title={step.message}>{step.message}</div>
         )}
       </div>
-    </div>
+    </li>
   )
 }
 
@@ -291,10 +253,4 @@ function simulateDev(
     setTimeout(tick, 80)
   }
   setTimeout(tick, 400)
-}
-
-// Type for the Electron IPC bridge
-interface ElectronSetupAPI {
-  onSetupMessage: (cb: (msg: SetupMessage) => void) => (() => void) | undefined
-  startSetup: () => void
 }

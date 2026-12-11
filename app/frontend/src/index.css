@@ -1,6 +1,82 @@
+@import '@fontsource-variable/geist';
+@import '@fontsource-variable/geist-mono';
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* ── Arctic Ice Glass tokens ────────────────────────────────────────────────
+   Every text and control colour passes WCAG AA on its own theme's surfaces.
+   Use the names, never a raw hex, in components. */
+:root {
+  color-scheme: light;
+  --bg: 244 248 252;            /* #F4F8FC */
+  --surface: 255 255 255;
+  --surface-2: 237 243 248;     /* #EDF3F8 */
+  --surface-3: 229 238 246;     /* #E5EEF6 */
+  --text-1: 23 43 66;           /* #172B42 */
+  --text-2: 83 100 119;         /* #536477 */
+  --text-3: 94 111 130;         /* #5E6F82 */
+  --border: 220 230 239;        /* #DCE6EF */
+  --border-strong: 201 211 222; /* #C9D3DE */
+  --accent: 38 112 173;         /* #2670AD Arctic Deep */
+  --accent-hover: 31 95 150;    /* #1F5F96 */
+  --accent-soft: 234 244 253;   /* #EAF4FD */
+  --on-accent: 255 255 255;
+  --focus: 57 141 206;          /* #398DCE */
+  --success: 30 122 79;   --success-soft: 230 244 236;
+  --warning: 154 91 0;    --warning-soft: 251 241 226;
+  --error: 194 53 59;     --error-soft: 251 233 234;
+
+  --glass: rgba(255, 255, 255, 0.88);
+  --glass-border: rgba(255, 255, 255, 0.9);
+  --glass-shadow: inset 0 1px 0 #fff, 0 12px 32px rgba(23, 43, 66, 0.16);
+  --titlebar: rgba(255, 255, 255, 0.88);
+  --hairline: rgba(23, 43, 66, 0.08);
+  --grain: 0.05;
+  --scrim: rgba(23, 43, 66, 0.35);
+  --ambient: radial-gradient(45% 45% at 90% 85%, rgba(120, 189, 242, 0.20), transparent 70%),
+             radial-gradient(35% 35% at 5% 10%, rgba(185, 221, 247, 0.35), transparent 70%);
+  --side-veil: linear-gradient(180deg, rgba(247, 250, 253, 0.88), rgba(247, 250, 253, 0.90) 55%, rgba(247, 250, 253, 0.94));
+  --side-active: #fff;
+  --side-hover: rgba(23, 43, 66, 0.06);
+  --hero: linear-gradient(110deg, #F2F8FE 0%, #E5F2FC 38%, #B9DDF7 68%, #78BDF2 88%, #3B8ED6 100%);
+}
+
+[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: 16 23 34;               /* #101722 */
+  --surface: 25 35 48;          /* #192330 */
+  --surface-2: 32 47 64;        /* #202F40 */
+  --surface-3: 38 55 73;        /* #263749 */
+  --text-1: 242 247 252;        /* #F2F7FC */
+  --text-2: 168 185 201;        /* #A8B9C9 */
+  --text-3: 140 160 179;        /* #8CA0B3 */
+  --border: 52 70 90;           /* #34465A */
+  --border-strong: 83 100 119;  /* #536477 */
+  --accent: 120 189 242;        /* #78BDF2 Arctic Blue */
+  --accent-hover: 154 205 245;  /* #9ACDF5 */
+  --accent-soft: 32 55 75;      /* #20374B */
+  --on-accent: 14 26 43;        /* #0E1A2B */
+  --focus: 185 221 247;         /* #B9DDF7 */
+  --success: 95 211 154;  --success-soft: 28 58 46;
+  --warning: 242 182 90;  --warning-soft: 58 45 24;
+  --error: 255 138 143;   --error-soft: 64 32 38;
+
+  --glass: rgba(25, 35, 48, 0.85);
+  --glass-border: rgba(242, 247, 252, 0.12);
+  --glass-shadow: inset 0 1px 0 rgba(242, 247, 252, 0.08), 0 12px 32px rgba(0, 0, 0, 0.35);
+  --titlebar: rgba(25, 35, 48, 0.85);
+  --hairline: rgba(242, 247, 252, 0.10);
+  --grain: 0.07;
+  --scrim: rgba(8, 12, 18, 0.6);
+  --ambient: radial-gradient(40% 50% at 85% 20%, rgba(59, 142, 214, 0.22), transparent 70%),
+             radial-gradient(35% 40% at 10% 95%, rgba(120, 189, 242, 0.10), transparent 70%);
+  --side-veil: linear-gradient(180deg, rgba(16, 23, 34, 0.85), rgba(16, 23, 34, 0.87) 55%, rgba(16, 23, 34, 0.94));
+  --side-active: rgba(242, 247, 252, 0.10);
+  --side-hover: rgba(242, 247, 252, 0.08);
+  --hero: linear-gradient(110deg, #171D27 0%, #172B42 45%, #1F4A75 75%, #3B8ED6 100%);
+}
 
 @layer base {
   * { box-sizing: border-box; }
@@ -9,59 +85,170 @@
     height: 100%;
     margin: 0;
     padding: 0;
-    background-color: #0a0a0b;
-    color: #fafafa;
-    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    overflow: hidden;
+    background-color: rgb(var(--bg));
+    color: rgb(var(--text-1));
+    font-family: theme('fontFamily.sans');
+    font-size: 14px;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
+  /* Tailwind sizes are rem, so the root stays 16px and only text inherits 14px. */
+  html { font-size: 16px; }
 
-  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #3f3f46; border-radius: 3px; }
-  ::-webkit-scrollbar-thumb:hover { background: #52525b; }
+  ::-webkit-scrollbar-thumb { background: rgb(var(--border-strong)); border-radius: 4px; }
+  ::selection { background: rgb(var(--accent) / 0.25); }
 
-  ::selection { background: #6366f130; color: #fafafa; }
+  :focus-visible { outline: 2px solid rgb(var(--focus)); outline-offset: 2px; }
 
-  /* Drag region for frameless window */
   .drag-region { -webkit-app-region: drag; }
   .no-drag { -webkit-app-region: no-drag; }
 }
 
 @layer components {
+  /* ── Buttons ── */
   .btn {
-    @apply inline-flex items-center justify-center gap-2 px-3 py-1.5 rounded-md text-sm font-medium
-           transition-all duration-150 cursor-pointer select-none no-drag;
+    @apply inline-flex items-center justify-center gap-2 h-10 px-4 rounded-lg text-sm font-medium
+           whitespace-nowrap border border-transparent transition-colors duration-150 cursor-pointer
+           select-none no-drag;
   }
-  .btn-primary {
-    @apply btn bg-accent text-white hover:bg-accent-hover active:scale-95;
+  .btn:disabled { @apply opacity-45 cursor-not-allowed; }
+  .btn-primary   { @apply btn bg-accent text-accent-on enabled:hover:bg-accent-hover; }
+  a.btn-primary:hover { @apply bg-accent-hover; }
+  .btn-secondary { @apply btn bg-bg-surface border-border-subtle text-text-primary enabled:hover:bg-bg-base enabled:hover:border-border-base; }
+  .btn-soft      { @apply btn bg-accent-soft text-text-primary enabled:hover:bg-bg-muted; }
+  .btn-ghost     { @apply btn text-text-secondary enabled:hover:text-text-primary enabled:hover:bg-bg-overlay; }
+  .btn-danger    { @apply btn bg-bg-surface border-error/40 text-error enabled:hover:bg-error-soft; }
+  /* Glacial Flow. Once per view: the one thing to do next. */
+  .btn-featured {
+    @apply btn font-semibold px-5;
+    height: 44px;
+    color: #0E1A2B;
+    background: linear-gradient(135deg, #3B8ED6 0%, #78BDF2 60%, #B9DDF7 100%) border-box;
+    box-shadow: 0 6px 20px rgba(59, 142, 214, 0.25);
+    transition: filter 150ms ease-out, box-shadow 150ms ease-out;
   }
-  .btn-ghost {
-    @apply btn text-text-secondary hover:text-text-primary hover:bg-bg-overlay active:scale-95;
+  .btn-featured:hover:enabled { filter: brightness(1.04); box-shadow: 0 8px 24px rgba(59, 142, 214, 0.35); }
+  .btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+  .icon-btn {
+    @apply inline-grid place-items-center w-8 h-8 shrink-0 rounded-lg text-text-secondary
+           hover:text-text-primary hover:bg-bg-overlay transition-colors duration-150 no-drag;
   }
-  .btn-danger {
-    @apply btn text-error hover:bg-error/10 active:scale-95;
+  .icon-btn:disabled { @apply opacity-45 cursor-not-allowed; }
+  .icon-btn-danger:hover { @apply text-error bg-error-soft; }
+
+  /* ── Surfaces ── */
+  .card { @apply bg-bg-surface border border-border-subtle rounded-card p-4; }
+  .card-title { @apply text-[15px] leading-snug font-semibold text-text-primary; }
+  .field-label { @apply text-xs font-medium text-text-secondary; }
+  .group-label { @apply text-[11px] font-semibold uppercase tracking-[0.06em] text-text-secondary; }
+
+  .frost {
+    position: relative;
+    isolation: isolate;
+    -webkit-backdrop-filter: blur(22px) saturate(160%);
+    backdrop-filter: blur(22px) saturate(160%);
+  }
+  .frost::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    border-radius: inherit;
+    background: url('./assets/frost-grain.png') 0 0 / 160px 160px;
+    opacity: var(--grain);
+    mix-blend-mode: overlay;
+    pointer-events: none;
+  }
+  /* For floating things only: dialogs, the palette, the sidebar status card. */
+  .glass {
+    @apply frost rounded-glass;
+    background: var(--glass);
+    border: 1px solid var(--glass-border);
+    box-shadow: var(--glass-shadow);
+  }
+  .scrim {
+    @apply fixed inset-0 z-50 flex items-center justify-center p-6 animate-fade-in no-drag;
+    background: var(--scrim);
   }
 
-  .card {
-    @apply bg-bg-surface border border-border-subtle rounded-card p-4;
-  }
-
+  /* ── Inputs ── */
   .input {
-    @apply w-full bg-bg-raised border border-border-subtle rounded-md px-3 py-2 text-sm
-           text-text-primary placeholder-text-muted outline-none
-           focus:border-accent focus:ring-1 focus:ring-accent/40 transition-colors;
+    @apply w-full bg-bg-surface border border-border-subtle rounded-lg px-3 py-2 text-sm
+           text-text-primary placeholder:text-text-disabled transition-colors hover:border-border-base;
   }
+  .input:focus-visible { outline: 2px solid rgb(var(--focus)); outline-offset: -1px; }
+  select.input { @apply h-10 py-0; }
 
-  .badge {
-    @apply inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium;
-  }
-  .badge-success { @apply badge bg-success/15 text-success; }
-  .badge-warning { @apply badge bg-warning/15 text-warning; }
-  .badge-error   { @apply badge bg-error/15 text-error; }
-  .badge-info    { @apply badge bg-info/15 text-info; }
-  .badge-muted   { @apply badge bg-bg-overlay text-text-muted; }
+  .bar { @apply h-1.5 rounded-full bg-bg-muted overflow-hidden; }
+  .bar > * { @apply h-full rounded-full transition-all duration-500; background: linear-gradient(90deg, #398DCE, #78BDF2); }
 
-  .status-dot {
-    @apply w-2 h-2 rounded-full;
+  /* ── Status pills: one shape for every status ── */
+  .badge { @apply inline-flex items-center gap-1.5 h-6 px-2.5 rounded-full text-xs font-medium whitespace-nowrap; }
+  .badge-success { @apply badge bg-success-soft text-success; }
+  .badge-warning { @apply badge bg-warning-soft text-warning; }
+  .badge-error   { @apply badge bg-error-soft text-error; }
+  .badge-info    { @apply badge bg-accent-soft text-accent; }
+  .badge-muted   { @apply badge bg-bg-overlay text-text-secondary; }
+
+  /* ── Tooltip: 300 ms on hover, at once on keyboard focus ── */
+  .tip { position: relative; }
+  .tip::after {
+    content: attr(data-tip);
+    position: absolute;
+    top: calc(100% + 8px);
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 60;
+    white-space: nowrap;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: rgb(var(--text-1));
+    color: rgb(var(--bg));
+    font: 500 12px/1.3 theme('fontFamily.sans');
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.25);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease-out;
   }
+  .tip:hover::after { opacity: 1; transition-delay: 300ms; }
+  .tip:focus-visible::after { opacity: 1; }
+  .tip-r::after { left: auto; right: 0; transform: none; }
+  .tip-l::after { left: 0; transform: none; }
+  .tip-t::after { top: auto; bottom: calc(100% + 8px); }
+
+  .shimmer {
+    background: linear-gradient(110deg, rgb(var(--surface-3)) 30%, rgb(var(--surface)) 50%, rgb(var(--surface-3)) 70%) 0 0 / 200% 100%;
+    animation: shimmer 1.6s linear infinite;
+  }
+  .side-row { @apply rounded-lg transition-colors duration-150; }
+  .side-row:hover { background: var(--side-hover); }
+  .side-row.is-active { background: var(--side-active); box-shadow: inset 2px 0 0 rgb(var(--accent)); }
+}
+
+/* ── Logo and loader ──────────────────────────────────────────────────────── */
+.mk-anim .mk-f { transform-box: view-box; transform-origin: 24px 24px; animation: mkFacet 2.4s cubic-bezier(.2,.7,.2,1) infinite; }
+.mk-anim .mk-f2 { animation-delay: .18s; }
+.mk-anim .mk-f3 { animation-delay: .36s; }
+.mk-anim .mk-shine { animation: mkShine 2.4s ease-in-out infinite; }
+.mk-mini path { animation: mkMini 1.2s ease-in-out infinite; }
+.mk-mini path:nth-child(2) { animation-delay: .2s; }
+.mk-mini path:nth-child(3) { animation-delay: .4s; }
+.boot-glow { animation: bootGlow 2.4s ease-in-out infinite; }
+.boot-bar { animation: bootBar 2.4s ease-in-out infinite; }
+@keyframes mkFacet { 0% { opacity: 0; transform: scale(.55) rotate(-8deg) } 22% { opacity: 1; transform: none } 82% { opacity: 1; transform: none } 100% { opacity: 0; transform: scale(.92) } }
+@keyframes mkShine { 0%, 40% { transform: skewX(-20deg) translateX(-14px) } 70%, 100% { transform: skewX(-20deg) translateX(52px) } }
+@keyframes mkMini { 0%, 100% { opacity: .25 } 40% { opacity: 1 } }
+@keyframes bootGlow { 0%, 100% { opacity: .35; transform: scale(.92) } 50% { opacity: .8; transform: scale(1.05) } }
+@keyframes bootBar { from { transform: translateX(-100%) } to { transform: translateX(250%) } }
+@keyframes shimmer { from { background-position: 100% 0 } to { background-position: -100% 0 } }
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .frost { -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .glass { background: rgb(var(--surface)); }
 }
