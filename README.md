@@ -274,8 +274,8 @@ If Windows shows *unknown publisher*, choose **More info**, then **Run anyway**.
 ### Linux
 AppImage (universal) or .deb
 ```
-AI-Video-Studio-2.3.0-x64.AppImage
-AI-Video-Studio-2.3.0-x64.deb
+AI-Video-Studio-2.3.0-x86_64.AppImage
+AI-Video-Studio-2.3.0-amd64.deb
 ```
 
 ### macOS

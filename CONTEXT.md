@@ -675,3 +675,27 @@
 - **Context Modifications:** The README's download filenames now read 2.3.0, but the latest published GitHub release is v2.2.0 -- the `v2.3.0` tag exists and CHANGELOG 2.3.0 is still under `[Unreleased]`, so those names are right only once that release is cut. Line 77 still reads "The current release is v2.1.0" with 2.1.0's own feature list; it was not a conflict and rewriting a release description is the user's call. Performance figures in the capability table predate the 2.3.0 consolidation and were not re-measured.
 
 ---
+
+- **Timestamp:** 2026-12-11T19:23:38Z
+- **Trigger Event:** User request: make the README's Linux download names match the v2.3.0 release.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `README.md` (Install section)
+- **Intent:** The README listed `x64` for both Linux files; electron-builder names them `x86_64.AppImage` and `amd64.deb`.
+- **Bugs Discovered:** None beyond the wrong names.
+- **Fixes Applied:** The two filenames now match the published release assets.
+- **Verification:** Compared against the asset list of release v2.3.0 on GitHub.
+- **Context Modifications:** None.
+
+---
+
+- **Timestamp:** 2026-12-11T20:30:15Z
+- **Trigger Event:** Auto-fix reported PR #11 conflicting with `main` again, after PR #21 merged and moved `main` to `a900e63`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict), `README.md` (auto-merged)
+- **Intent:** Take main's new entry without dropping this branch's, and check whether #21's README change corrected or collided with the download names this branch settled at 19:11:12Z.
+- **Bugs Discovered:** The 19:11:12Z entry above records choosing `x64` for both Linux downloads on the reasoning that an explicit `artifactName` in `app/frontend/package.json` fixes the arch string. That reasoning is wrong: electron-builder's `${arch}` macro is target-aware, yielding `x64` for NSIS and dmg but `x86_64` for AppImage and `amd64` for deb. Release v2.3.0 was published at 19:15:08Z -- four minutes after that entry was written -- and its assets confirm it. The decision was not a divergence from `main` but agreement with `main` as it then stood, so it is recorded here as a correction rather than reversed in place, section 5 being append-only.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 19:11:12Z before 19:23:38Z, separated by the file's own `---` rule. `README.md` needed no hand resolution: this branch never modified those two lines away from the merge base, so only `main` had changed them and git took #21's corrected names cleanly. No edit of mine was required to fix the defect.
+- **Verification:** 0 markers. Every `AI-Video-Studio-2.3.0-*` filename in the README now matches a real asset of the published v2.3.0 release, checked by set difference against `gh release view`: six named, six matching, none wrong. The two assets the README omits are the macOS `x64.zip` and `arm64.zip`, which are auto-update artifacts rather than downloads. 47 distinct log entries in timestamp order, nothing lost from either side, nothing invented, the lone duplicate timestamp pre-existing. README cites nothing PR #19 deleted. Contribution over main unchanged at 4 files, 195 insertions, 23 deletions. No test suite run: this merge touches no code.
+- **Context Modifications:** Gap: the README's opening still reads "The current release is v2.1.0" and describes 2.1.0's feature set, which is now two releases stale and visibly wrong on the repository front page. Correcting it means writing release prose for 2.3.0, whose notes still sit under `[Unreleased]` in `CHANGELOG.md`, so it is left for the author rather than guessed at.
+
+---
