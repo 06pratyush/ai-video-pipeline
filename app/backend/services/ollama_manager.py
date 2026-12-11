@@ -5,13 +5,14 @@ import requests
 import shutil
 from pathlib import Path
 
-OLLAMA_URL = "http://localhost:11434"
+# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
+OLLAMA_URL = "http://127.0.0.1:11434"
 _process: subprocess.Popen | None = None
 
 
 def is_running() -> bool:
     try:
-        return requests.get(f"{OLLAMA_URL}/api/tags", timeout=3).status_code == 200
+        return requests.get(f"{OLLAMA_URL}/api/tags", timeout=(0.5, 3)).status_code == 200
     except Exception:
         return False
 

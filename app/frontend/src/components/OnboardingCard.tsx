@@ -1,79 +1,55 @@
 import { useModelStore } from '@/stores/modelStore'
+import Icon, { IconName } from './Icon'
+import Logo from './Logo'
 
-const STEPS = [
-  { num: '①', title: 'Write or paste your script',    sub: 'Any narration text — 2 to 5 sentences works best' },
-  { num: '②', title: 'Pick a Skill',                  sub: 'Documentary, Explainer, Product, Cinematic, Short' },
-  { num: '③', title: 'Choose a voice',                sub: '8 voices across American and British accents' },
-  { num: '④', title: 'Hit Generate',                  sub: 'Sit back — we handle scenes, voice, and final cut' },
-  { num: '⑤', title: 'Download and share',            sub: 'MP4 ready for Instagram, YouTube, TikTok, or anywhere' },
+const STEPS: { icon: IconName; title: string; sub: string }[] = [
+  { icon: 'script',   title: 'Write or paste your script', sub: 'Any narration text. Two to five sentences work best.' },
+  { icon: 'skill',    title: 'Pick a skill',               sub: 'Documentary, Explainer, Product, Cinematic, Short and more.' },
+  { icon: 'voice',    title: 'Choose a voice',             sub: 'Eight voices across American and British accents.' },
+  { icon: 'ai',       title: 'Generate',                   sub: 'Scenes, voice and the final cut happen on this computer.' },
+  { icon: 'download', title: 'Download and share',         sub: 'An MP4, ready for YouTube, Instagram or TikTok.' },
 ]
 
 export default function OnboardingCard({ onDismiss }: { onDismiss: (dontShow: boolean) => void }) {
   const { systemStatus } = useModelStore()
   const hw = systemStatus?.hardware
   const svc = systemStatus?.services
+  const llm = (svc?.ollama.models as Array<{ name: string }> | undefined)?.[0]?.name
 
   return (
-    <div className="flex items-center justify-center h-full bg-bg-base/80 backdrop-blur-sm animate-fade-in">
-      <div className="w-[560px] bg-bg-surface border border-border-subtle rounded-card shadow-2xl p-8 animate-slide-up">
-
-        {/* Header */}
-        <div className="mb-7">
-          <h2 className="text-lg font-semibold text-text-primary mb-1">Welcome to AI Video Studio</h2>
-          <p className="text-sm text-text-secondary">
-            Generate cinematic videos from text — fully on your machine.
-          </p>
+    <div className="drag-region h-full overflow-y-auto flex p-8 animate-fade-in" style={{ background: 'var(--ambient)' }}>
+      <div className="glass no-drag m-auto w-[580px] p-8 animate-slide-up">
+        <div className="flex items-center gap-4 mb-6">
+          <Logo size={52} />
+          <div>
+            <h2 className="text-xl font-semibold">Welcome to AI Video Studio</h2>
+            <p className="text-text-secondary">Make cinematic videos from text, fully on your machine.</p>
+          </div>
         </div>
 
-        {/* Steps */}
-        <div className="flex flex-col gap-4 mb-7">
-          {STEPS.map((step) => (
-            <div key={step.num} className="flex gap-4">
-              <span className="text-lg text-accent w-6 shrink-0 mt-0.5">{step.num}</span>
+        <ol className="flex flex-col gap-3.5 mb-6">
+          {STEPS.map((s) => (
+            <li key={s.title} className="flex items-center gap-3.5">
+              <span className="grid place-items-center w-9 h-9 rounded-lg bg-accent-soft text-accent shrink-0"><Icon name={s.icon} size={18} /></span>
               <div>
-                <div className="text-sm font-medium text-text-primary">{step.title}</div>
-                <div className="text-xs text-text-muted mt-0.5">{step.sub}</div>
+                <div className="font-medium">{s.title}</div>
+                <div className="text-xs text-text-secondary">{s.sub}</div>
               </div>
-            </div>
+            </li>
           ))}
+        </ol>
+
+        <div className="rounded-card border border-border-subtle bg-bg-surface p-4 mb-6 text-[13px] flex flex-col gap-2">
+          <div className="card-title mb-0.5">This computer</div>
+          <StatusRow label="Ollama" ok={svc?.ollama.running ?? false} detail={svc?.ollama.running ? llm ?? 'ready' : 'not detected'} />
+          <StatusRow label="ComfyUI" ok={svc?.comfyui.running ?? false} detail={svc?.comfyui.running ? 'ready' : 'starts with the first render'} />
+          {hw && <StatusRow label="Graphics card" ok={hw.vram_total_gb > 0}
+            detail={hw.vram_total_gb > 0 ? `${hw.gpu_name} · ${hw.vram_total_gb} GB` : 'no GPU detected'} />}
         </div>
 
-        {/* System Status */}
-        <div className="bg-bg-raised border border-border-subtle rounded-lg p-4 mb-6 text-xs flex flex-col gap-2">
-          <div className="text-text-muted font-medium mb-1">System Status</div>
-          <StatusRow
-            label="Ollama / LLM"
-            ok={svc?.ollama.running ?? false}
-            detail={svc?.ollama.models?.length
-              ? (svc.ollama.models as Array<{name:string}>)[0]?.name ?? 'ready'
-              : 'not detected'}
-          />
-          <StatusRow
-            label="ComfyUI / Video"
-            ok={svc?.comfyui.running ?? false}
-            detail={svc?.comfyui.running ? 'ready' : 'not running — will start on first generation'}
-          />
-          <StatusRow label="Kokoro TTS" ok detail="ready" />
-          {hw && (
-            <StatusRow
-              label={`GPU: ${hw.gpu_name}`}
-              ok={hw.vram_total_gb > 0}
-              detail={hw.vram_total_gb > 0 ? `${hw.vram_total_gb} GB VRAM` : 'no GPU detected'}
-            />
-          )}
-        </div>
-
-        {/* Footer */}
         <div className="flex items-center justify-between">
-          <button
-            className="text-xs text-text-muted hover:text-text-secondary transition-colors"
-            onClick={() => onDismiss(true)}
-          >
-            Don't show again
-          </button>
-          <button className="btn-primary px-5 py-2 text-sm" onClick={() => onDismiss(false)}>
-            Let's start ▸
-          </button>
+          <button className="btn-ghost" onClick={() => onDismiss(true)}>Don't show again</button>
+          <button className="btn-featured" onClick={() => onDismiss(false)}>Get started</button>
         </div>
       </div>
     </div>
@@ -82,12 +58,12 @@ export default function OnboardingCard({ onDismiss }: { onDismiss: (dontShow: bo
 
 function StatusRow({ label, ok, detail }: { label: string; ok: boolean; detail: string }) {
   return (
-    <div className="flex items-center gap-2">
-      <span className={ok ? 'text-success' : 'text-text-disabled'}>
-        {ok ? '✓' : '○'}
+    <div className="flex items-center gap-2.5">
+      <span className={`w-4 grid place-items-center ${ok ? 'text-success' : 'text-text-disabled'}`}>
+        {ok ? <Icon name="check" /> : <span className="w-2 h-2 rounded-full border-[1.5px] border-current" />}
       </span>
-      <span className="text-text-secondary w-32 shrink-0">{label}</span>
-      <span className="text-text-muted">{detail}</span>
+      <span className="w-28 shrink-0">{label}</span>
+      <span className="text-text-secondary truncate">{detail}</span>
     </div>
   )
 }

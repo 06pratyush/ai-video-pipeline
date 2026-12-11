@@ -31,9 +31,6 @@
     "uppercase": false,
     "words_per_chunk": 4
   },
-  "clip_size": [704, 1280],
-  "transition_s": 0.12,
-  "camera_push": 0.0,
   "smooth": true,
   "upscale": false,
   "scenes": [
@@ -44,14 +41,16 @@
       "keyframe_seed": 4101,
       "cast": [
         "maya"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "silence": 2.6,
       "prompt": "top-down extreme close-up of two hands holding a phone, the bright screen showing a search history list, a thumb presses the side button and the screen locks to black, cool blue screen light on the fingers, tiny push-in",
       "keyframe": "top-down close-up of a smartphone held in two hands over warm dark floorboards, the screen showing a phone search history page, the first search typed in large clear black text reading \"red wine words that sound smart\", the second reading \"is expensive wine actually better\", clean bright phone interface, cool blue screen glow on the fingers",
       "keyframe_seed": 4102,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "narration": "Just look confident. Pick something French. Nobody questions the French.",
@@ -62,7 +61,8 @@
       "cast": [
         "maya"
       ],
-      "keyframe": "tight chest-up close-up portrait of {maya}, her face filling most of the vertical frame, she slides her phone into her coat pocket and lifts her chin with an overly confident expression, towering wine shelves softly blurred behind her, warm amber light"
+      "keyframe": "tight chest-up close-up portrait of {maya}, her face filling most of the vertical frame, she slides her phone into her coat pocket and lifts her chin with an overly confident expression, towering wine shelves softly blurred behind her, warm amber light",
+      "transition": "cut"
     },
     {
       "silence": 3.5,
@@ -72,28 +72,32 @@
       "cast": [
         "maya",
         "bordeaux"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "silence": 2.2,
       "prompt": "static macro insert of the back label of {bordeaux} held in one hand, the camera holds dead still on a small block of fine print, a pair of serious eyes just visible in soft focus behind the bottle, almost no movement",
       "keyframe": "extreme macro close-up of the back label of a dark green wine bottle, a small block of fine print headed \"GOVERNMENT WARNING\" clearly readable on cream paper, warm amber light raking across the glass, a woman's dead-serious eyes blurred behind the bottle, shallow depth of field",
       "keyframe_seed": 4005,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "silence": 2.4,
       "prompt": "extreme close-up as {bordeaux} rotates slightly in careful fingers to reveal a tiny white price sticker on its base, a sudden vertigo dolly-zoom warps the shelves far behind it, deadpan and sharp",
       "keyframe": "extreme close-up of the flat round base of a heavy dark green wine bottle tipped toward the camera in a woman's fingers, a small white rectangular price sticker stuck on the glass printed with the price \"$165.00\", one hundred and sixty five dollars, large crisp black numerals on the sticker, the warm amber wine shop blurred far behind",
       "keyframe_seed": 7704,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "silence": 2.6,
       "prompt": "tight insert of {maya}'s hands easing {bordeaux} back into a gap on the wooden shelf with millimetre precision, thin glowing red holographic trajectory lines and a faint targeting reticle locked onto the shelf gap, the reticle flashes green as the glass touches down, then she wipes her palms on her jeans",
       "keyframe": "close-up of two very careful hands lowering a heavy dark green wine bottle into a gap on a mahogany wine shelf, thin glowing red holographic targeting lines and a green reticle overlaid on the shelf gap like a bomb disposal display, warm amber light, drifting dust",
       "keyframe_seed": 4007,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "narration": "Looking for something bold, or just a good boy?",
@@ -101,7 +105,8 @@
       "prompt": "low angle close-up insert of a bright cartoon wine label on a knee-level shelf, the painted French bulldog in a red beret pops into soft 3D relief, blinks slowly and slides a judgmental side-eye toward the camera",
       "keyframe": "low angle close-up of a wine bottle on a cluttered knee-level wooden shelf, its bright cartoonish label showing a French bulldog wearing a red beret, warm amber light, dark bottles out of focus behind it, shallow depth of field",
       "keyframe_seed": 4008,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "narration": "Oh! Hi. No, I was just stretching.",
@@ -112,7 +117,8 @@
       "cast": [
         "maya",
         "arthur"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "A connoisseur of the floor level. What's the occasion?",
@@ -121,7 +127,8 @@
       "keyframe_seed": 4010,
       "cast": [
         "arthur"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "Dinner tonight. Meeting my boyfriend's parents. His mom says terroir in conversation.",
@@ -131,7 +138,8 @@
       "cast": [
         "maya"
       ],
-      "keyframe": "tight off-centre close-up of {maya} from the shoulders up, placed to the left of the vertical frame, mid-sentence and gesturing nervously with one hand near her face, eyes darting sideways, warm amber wine shelves blurred behind, shallow depth of field"
+      "keyframe": "tight off-centre close-up of {maya} from the shoulders up, placed to the left of the vertical frame, mid-sentence and gesturing nervously with one hand near her face, eyes darting sideways, warm amber wine shelves blurred behind, shallow depth of field",
+      "transition": "cut"
     },
     {
       "narration": "Say no more. High-stakes corkage. What are we pairing it with?",
@@ -140,7 +148,8 @@
       "keyframe_seed": 4012,
       "cast": [
         "arthur"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "Very dry, obviously. Heavy tannins. And notes of wet pavement.",
@@ -150,7 +159,8 @@
       "keyframe_seed": 4013,
       "cast": [
         "maya"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "Did I just say wet pavement?",
@@ -160,7 +170,8 @@
       "keyframe_seed": 4014,
       "cast": [
         "maya"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "You did. Though in this business we call it minerality.",
@@ -170,7 +181,8 @@
       "cast": [
         "arthur"
       ],
-      "keyframe": "extreme close-up of {arthur}'s face filling the vertical frame, answering completely deadpan with one eyebrow barely lifted and a gentle twinkle in his eye, warm amber light raking across his beard, background entirely out of focus"
+      "keyframe": "extreme close-up of {arthur}'s face filling the vertical frame, answering completely deadpan with one eyebrow barely lifted and a gentle twinkle in his eye, warm amber light raking across his beard, background entirely out of focus",
+      "transition": "cut"
     },
     {
       "narration": "Look, I don't know what I'm doing. I don't want to look like an idiot.",
@@ -180,7 +192,8 @@
       "cast": [
         "maya"
       ],
-      "keyframe": "centred close-up of {maya} from the shoulders up, her face filling the frame, exhaling and visibly letting go, shoulders dropping and expression softening into honesty, warm amber light, background melted into creamy bokeh"
+      "keyframe": "centred close-up of {maya} from the shoulders up, her face filling the frame, exhaling and visibly letting go, shoulders dropping and expression softening into honesty, warm amber light, background melted into creamy bokeh",
+      "transition": "cut"
     },
     {
       "narration": "Honesty pairs well with everything. Follow me.",
@@ -190,7 +203,8 @@
       "cast": [
         "arthur",
         "maya"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "A Cotes du Rhone from a tiny family vineyard. Twenty-two dollars.",
@@ -198,7 +212,8 @@
       "prompt": "close-up insert as {arthur} slides {rhone} out of a modest wooden corner rack and passes it across, two hands turning the bottle over, the matte cream paper label catching the warm light",
       "keyframe": "close-up of two pairs of hands passing a bottle of red wine in the warm corner of a wine shop, very dark red wine visible through dark green glass, a matte cream paper label with small understated serif text reading \"Cotes du Rhone\", no gold foil, a modest wooden rack behind, amber light, shallow depth of field",
       "keyframe_seed": 6018,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "narration": "Will they think it's cheap?",
@@ -208,7 +223,8 @@
       "cast": [
         "maya"
       ],
-      "keyframe": "close-up of {maya}'s face in the upper half of the vertical frame looking worried, brow furrowed and mouth small, holding {rhone} up near her chin in the lower half of the frame, warm amber light, shallow depth of field"
+      "keyframe": "close-up of {maya}'s face in the upper half of the vertical frame looking worried, brow furrowed and mouth small, holding {rhone} up near her chin in the lower half of the frame, warm amber light, shallow depth of field",
+      "transition": "cut"
     },
     {
       "narration": "Not if you don't leave the receipt taped to it.",
@@ -217,7 +233,8 @@
       "keyframe_seed": 4020,
       "cast": [
         "arthur"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "It's peppery, smooth, and nobody knows the producer yet.",
@@ -225,7 +242,8 @@
       "prompt": "medium two-shot with {rhone} standing in the foreground, soft glowing dark berry orbs and swirling cracked peppercorn motes orbit slowly around the bottle in the warm golden air and then fade away, {arthur} pitching it calmly behind",
       "keyframe": "a bottle of red wine standing in warm golden light in the foreground of a wine shop, very dark red wine in dark green glass with a matte cream paper label, soft glowing dark purple berry orbs and swirling specks of cracked black pepper orbiting around the bottle, a man in a linen apron blurred behind it, creamy bokeh",
       "keyframe_seed": 6021,
-      "cast": []
+      "cast": [],
+      "transition": "cut"
     },
     {
       "narration": "Just say: small-batch Rhone blend, bright fruit, should open up nicely.",
@@ -235,7 +253,8 @@
       "cast": [
         "arthur",
         "maya"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "Small-batch Rhone blend. Bright fruit. Open up nicely.",
@@ -246,7 +265,8 @@
       "cast": [
         "maya"
       ],
-      "keyframe": "very tight close-up of the lower half of {maya}'s face, her lips parted silently mouthing words to herself, eyes cast down, {rhone} held in her hands at the bottom edge of the frame, warm intimate amber light, everything else out of focus"
+      "keyframe": "very tight close-up of the lower half of {maya}'s face, her lips parted silently mouthing words to herself, eyes cast down, {rhone} held in her hands at the bottom edge of the frame, warm intimate amber light, everything else out of focus",
+      "transition": "cut"
     },
     {
       "narration": "And if his dad asks about the tannins?",
@@ -256,7 +276,8 @@
       "cast": [
         "arthur"
       ],
-      "keyframe": "extreme close-up of {arthur}'s face filling the vertical frame, testing her with one eyebrow raised high and a small amused smile pulling at his beard, warm amber light, background completely defocused"
+      "keyframe": "extreme close-up of {arthur}'s face filling the vertical frame, testing her with one eyebrow raised high and a small amused smile pulling at his beard, warm amber light, background completely defocused",
+      "transition": "cut"
     },
     {
       "narration": "I change the subject to his watch.",
@@ -266,7 +287,8 @@
       "cast": [
         "maya"
       ],
-      "keyframe": "extreme close-up of {maya}'s face filling the whole vertical frame, staring straight down the lens completely deadpan and calm, not smiling at all, warm amber light, background entirely out of focus"
+      "keyframe": "extreme close-up of {maya}'s face filling the whole vertical frame, staring straight down the lens completely deadpan and calm, not smiling at all, warm amber light, background entirely out of focus",
+      "transition": "cut"
     },
     {
       "narration": "Thank you. You might have just saved my relationship.",
@@ -278,7 +300,8 @@
         "arthur",
         "maya",
         "rhone"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "narration": "Small-batch. Bright fruit. No wet pavement.",
@@ -289,7 +312,8 @@
       "keyframe_seed": 4027,
       "cast": [
         "maya"
-      ]
+      ],
+      "transition": "cut"
     },
     {
       "silence": 3.0,
@@ -297,7 +321,8 @@
       "keyframe_seed": 4028,
       "cast": [
         "maya"
-      ]
+      ],
+      "transition": "cut"
     }
   ]
 }

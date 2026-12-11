@@ -3,10 +3,30 @@ import json
 import requests
 from typing import Optional
 
-OLLAMA_URL = "http://localhost:11434"
+OLLAMA_URL = "http://127.0.0.1:11434"
 
 FALLBACK_STYLE = ("cinematic film still, soft natural lighting, slow camera movement, "
                   "rich detail, high quality animation")
+
+
+def fit_to_scenes(prompts: list[str], narration: str, num_scenes: int,
+                  style: Optional[str] = None) -> list[str]:
+    """Exactly ``num_scenes`` prompts, whatever the model felt like returning.
+
+    ``num_scenes`` reaches the model only as a sentence in a prompt, so it is a request
+    and not a constraint, and nothing downstream clamped it: a scene row is written per
+    prompt returned. Asking for 3 and being handed 6 doubled a render's cost and its
+    length, with the interface still displaying the 3 that were asked for. Measured, not
+    imagined -- Gemma did exactly that on the app's first verification render.
+
+    Too many are dropped; too few are topped up from the narration, which is the same
+    fallback used when the model is unreachable.
+    """
+    if len(prompts) > num_scenes:
+        return prompts[:num_scenes]
+    if len(prompts) < num_scenes:
+        return prompts + narration_prompts(narration, num_scenes, style)[len(prompts):]
+    return prompts
 
 
 def narration_prompts(narration: str, num_scenes: int, style: Optional[str] = None) -> list[str]:
@@ -103,7 +123,7 @@ class GemmaClient:
             prompts = json.loads(clean.strip())
             if not isinstance(prompts, list) or not all(isinstance(p, str) for p in prompts):
                 raise ValueError("Response is not a list of strings")
-            return prompts
+            return fit_to_scenes(prompts, narration, num_scenes, skill_template)
         except (json.JSONDecodeError, ValueError):
             return narration_prompts(narration, num_scenes, skill_template)
 

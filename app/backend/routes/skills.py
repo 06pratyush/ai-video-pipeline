@@ -13,7 +13,7 @@ def list_skills():
     skills = []
     for f in sorted(SKILLS_DIR.glob("*.json")):
         try:
-            data = json.loads(f.read_text())
+            data = json.loads(f.read_text(encoding="utf-8"))
             skills.append(data)
         except Exception:
             pass
@@ -25,7 +25,7 @@ def get_skill(skill_id: str):
     path = SKILLS_DIR / f"{skill_id}.json"
     if not path.exists():
         raise HTTPException(status_code=404, detail=f"Skill '{skill_id}' not found")
-    return json.loads(path.read_text())
+    return json.loads(path.read_text(encoding="utf-8"))
 
 
 @router.post("/")
@@ -105,6 +105,9 @@ def import_skill(skill: dict):
     skill.setdefault("subtitles", False)
     skill.setdefault("music_mood", "ambient_score")
     skill.setdefault("post_processing", [])
+    # The look applied to every keyframe. Read by the keyframe stage, so an imported skill
+    # without one must still render — it just gets no style of its own.
+    skill.setdefault("style_suffix", "")
     skill.setdefault("description", "")
     skill.setdefault("icon", f"{skill_id}.svg")
 

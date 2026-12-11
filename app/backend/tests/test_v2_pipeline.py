@@ -74,8 +74,17 @@ def test_image_modes():
         raise AssertionError("kontext without a reference must fail")
     except ValueError:
         pass
-    wf = image_client.build_workflow(tpl, "kontext", "x", 770, 1350, 1, reference="aivs_r.png")
+    wf = image_client.build_workflow(tpl, "kontext", "x", 770, 1350, 1, references="aivs_r.png")
     assert wf["ref"]["inputs"]["image"] == "aivs_r.png"
+    # A bare path and a one-item sequence mean the same thing.
+    assert image_client.build_workflow(tpl, "kontext", "x", 770, 1350, 1,
+                                       references=["aivs_r.png"]) == wf
+    try:
+        image_client.build_workflow(tpl, "kontext", "x", 768, 1344, 1,
+                                    references=["a.png", "b.png"])
+        raise AssertionError("kontext accepted two references; it conditions on one image")
+    except ValueError:
+        pass
     assert wf["latent"]["inputs"]["width"] % 16 == 0 and wf["latent"]["inputs"]["height"] % 16 == 0
     w, h = image_client.keyframe_size(480, 832)
     assert w % 16 == 0 and h % 16 == 0 and abs(w / h - 480 / 832) < 0.03 and 0.8e6 < w * h < 1.2e6
@@ -231,6 +240,53 @@ def test_timeline_adds_up_and_dissolves_land_on_line_starts():
     assert abs((sum(segs) - xf * (len(durs) - 1)) - sum(d + pad for d in durs)) < 1e-6
 
 
+def test_per_scene_transitions_cut_without_breaking_the_timeline():
+    """A cut and a dissolve in one chain, and the film still ends where the voice does.
+
+    xfade cannot take duration=0, so a cut is a concat instead. The two filters consume
+    their inputs differently -- xfade eats the previous segment's tail, concat appends --
+    which is exactly why a cut segment is not extended in the first place.
+    """
+    durs, pad, xf = [5.62, 4.47, 5.15], 0.35, 0.4
+    xfades = [xf, 0.0]                      # scene 2 cuts into scene 3
+    segs = E.segment_lengths(durs, pad, xfades)
+    assert segs == [5.97 + xf, 4.82, 5.5], segs
+    assert segs[1] == round(durs[1] + pad, 3), "a segment before a cut was given a tail"
+    # One dissolve of xf is the only overlap, so the total is still the narration timeline.
+    assert abs((sum(segs) - xf) - sum(d + pad for d in durs)) < 1e-6
+    graph, label = E.xfade_graph(3, E.xfade_offsets(durs, pad), xfades)
+    assert "xfade=transition=fade:duration=0.400" in graph
+    assert "concat=n=2:v=1:a=0[vout]" in graph and label == "[vout]"
+    # A scalar still means "dissolve everywhere", which every pre-v2.1 caller passes.
+    assert "concat" not in E.xfade_graph(3, E.xfade_offsets(durs, pad), xf)[0]
+    # And the wrong number of boundaries is refused rather than silently padded.
+    try:
+        E.xfade_graph(3, E.xfade_offsets(durs, pad), [xf])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a short transition list was accepted")
+    if not shutil.which("ffmpeg"):
+        print("    (no ffmpeg on PATH; the mixed chain was not rendered)")
+        return
+    import tempfile
+    with tempfile.TemporaryDirectory() as tmp:
+        out = str(Path(tmp) / "mixed.mp4")
+        ins = []
+        for length in segs:
+            ins += ["-f", "lavfi", "-t", f"{length:.3f}",
+                    "-i", f"testsrc2=s=160x288:r=24"]
+        r = subprocess.run(["ffmpeg", "-y", "-v", "error", *ins, "-filter_complex", graph,
+                            "-map", label, "-pix_fmt", "yuv420p", out],
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr
+        probe = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
+                                "-of", "csv=p=0", out], capture_output=True, text=True)
+        total = float(probe.stdout.strip())
+        want = sum(d + pad for d in durs)
+        assert abs(total - want) < 0.1, f"mixed chain ran {total:.3f}s, wanted {want:.3f}s"
+
+
 def test_align_words_keeps_script_text_with_whisper_timing():
     heard = [{"word": "Long", "start": 0.1, "end": 0.4}, {"word": "ago,", "start": 0.45, "end": 0.8},
              {"word": "peeple", "start": 0.9, "end": 1.2}, {"word": "forgot", "start": 1.3, "end": 1.7}]
@@ -325,6 +381,197 @@ def test_no_trust_remote_code_and_comfy_is_local_only():
     assert '"--listen", "127.0.0.1"' in src
 
 
+# ----------------------------------------------- opt-in remote compute (v2.1)
+#
+# This program talks to 127.0.0.1 and that is the promise. Remote rendering exists, and
+# must stay something a person switches on deliberately, in writing, having said in the
+# file itself that they understand their prompts and images leave the machine. These tests
+# are about the *default*, which no later change may quietly move.
+
+
+def test_remote_backend_is_off_unless_explicitly_configured():
+    from app.backend.services import compute_backend as CB
+    missing = Path(tempfile.mkdtemp()) / "remote.json"
+
+    assert CB.local().kind == "local"
+    assert CB.local().comfyui_url.startswith("http://127.0.0.1")
+    assert CB.resolve(None, missing).kind == "local"
+    assert CB.resolve("local", missing).kind == "local"
+    for absent in (None, "local"):
+        assert CB.resolve(absent, missing).comfyui_url == C.COMFYUI_URL
+
+    # No file at all: remote is unavailable, and asking for it raises rather than
+    # falling back to this machine.
+    for bad, why in (
+        (None, "no file"),
+        ({}, "empty object"),
+        ({"url": "https://gpu.example"}, "not enabled"),
+        ({"enabled": True, "url": "https://gpu.example"}, "no acknowledgement"),
+        ({"enabled": True, CB.ACK: True}, "no url"),
+        ({"enabled": True, CB.ACK: True, "url": "http://gpu.example:8188"}, "plain http"),
+        ({"enabled": True, CB.ACK: True, "url": "https://gpu.example"}, "https, no auth"),
+        ({"enabled": True, CB.ACK: "yes", "url": "http://127.0.0.1:8188"}, "ack not True"),
+    ):
+        if bad is None:
+            missing.unlink(missing_ok=True)
+        else:
+            missing.write_text(json.dumps(bad), encoding="utf-8")
+        try:
+            CB.remote(missing)
+            raise AssertionError(f"remote accepted a config with {why}: {bad}")
+        except CB.BackendError:
+            pass
+        try:
+            CB.resolve("remote", missing)
+            raise AssertionError(f"resolve('remote') fell through with {why}")
+        except CB.BackendError:
+            pass
+        row = [b for b in CB.status(missing)["backends"] if b["kind"] == "remote"][0]
+        assert row["available"] is False and row["reason"], why
+
+    # The one shape that works: a loopback SSH forward, enabled, acknowledged.
+    missing.write_text(json.dumps({
+        "enabled": True, "url": "http://127.0.0.1:8188", "label": "4090 over SSH",
+        CB.ACK: True}), encoding="utf-8")
+    spec = CB.remote(missing)
+    assert spec.kind == "remote" and spec.label == "4090 over SSH"
+    assert CB.resolve("remote", missing) == spec
+    # Still no token, so no session is built for it.
+    assert CB.session_for(spec, missing) is None
+    assert CB.session_for(CB.local(), missing) is None
+
+    # https with an auth header is the other shape, and the token stays off the spec.
+    missing.write_text(json.dumps({
+        "enabled": True, "url": "https://gpu.example", CB.ACK: True,
+        "auth_header": {"name": "Authorization", "value": "Bearer s3cret"}}),
+        encoding="utf-8")
+    spec = CB.remote(missing)
+    assert spec.kind == "remote"
+    assert "s3cret" not in repr(spec), "a token reached the RenderSpec's backend"
+    session = CB.session_for(spec, missing)
+    assert session is not None and session.headers["Authorization"] == "Bearer s3cret"
+
+
+def test_remote_url_rules():
+    from app.backend.services import compute_backend as CB
+    for ok in ("http://127.0.0.1:8188", "http://localhost:8188", "https://gpu.example",
+               "https://gpu.example:8443", "http://127.0.0.1:8188/"):
+        assert CB.check_remote_url(ok) == ok.strip()
+    for bad in ("", "   ", "ftp://host", "gpu.example:8188",
+                "http://evil.example:8188", "http://10.0.0.5:8188",
+                "http://gpu.example", "https://gpu.example/prompt",
+                "https://gpu.example?x=1", "http://"):
+        try:
+            CB.check_remote_url(bad)
+            raise AssertionError(f"check_remote_url accepted {bad!r}")
+        except ValueError:
+            pass
+    # The refusal has to say what to do instead, since this is the error a user will hit.
+    try:
+        CB.check_remote_url("http://evil.example:8188")
+    except ValueError as e:
+        assert "ssh" in str(e).lower() and "https" in str(e).lower(), str(e)
+
+
+def test_only_compute_backend_reads_the_remote_config():
+    """One module may open remote.json, so the opt-in cannot leak into a default later.
+
+    Naming the file in a docstring or a --help string is fine and useful; what must not
+    spread is the *reading* of it. So any other module that mentions it has to reach it
+    through compute_backend, and only compute_backend may build the path itself.
+    """
+    mentions = [f for f in _py_files() if "remote.json" in f.read_text(encoding="utf-8")]
+    for f in mentions:
+        if f.name == "compute_backend.py":
+            continue
+        src = f.read_text(encoding="utf-8")
+        assert "compute_backend" in src, (
+            f"{f.name} names remote.json without going through compute_backend")
+        tree = ast.parse(src)
+        for node in ast.walk(tree):
+            # Building the path itself is how a second reader would start.
+            if isinstance(node, ast.Constant) and isinstance(node.value, str)                     and node.value.endswith("remote.json") and "/" not in node.value                     and chr(92) not in node.value:
+                raise AssertionError(f"{f.name} builds its own path to remote.json")
+    assert any(f.name == "compute_backend.py" for f in mentions), (
+        "compute_backend stopped mentioning the file it exists to read")
+    # And it is gitignored, so it can never arrive with a checkout.
+    assert "app/config/remote.json" in (ROOT / ".gitignore").read_text(encoding="utf-8")
+    assert not (ROOT / "app" / "config" / "remote.json").exists(), (
+        "a real remote.json is in the working tree; it must never be committed")
+    # pipeline/ must not reach into services to find a backend behind the stages' back.
+    for f in (ROOT / "app/backend/pipeline").glob("*.py"):
+        src = f.read_text(encoding="utf-8")
+        if "compute_backend" in src:
+            assert f.name == "stages.py", f"{f.name} imports compute_backend"
+
+
+def test_a_warning_reaches_the_app_without_clobbering_its_progress_bar():
+    """The two ends of the warning channel agree on one string, and on what it is not.
+
+    The queue emits a cast warning with the stage ``warning``; the store must route that
+    into its own list and return, because ``progress`` holds only the latest message per
+    project. Written there, a warning would blank the bar to 0% and leave it reading
+    "warning" until the next real event -- during a keyframe render, a minute later.
+
+    Both halves are pinned because the string is the whole contract. Rename it on either
+    side and nothing fails: the daemon keeps logging, the app keeps rendering, and the
+    warning silently stops arriving, which is the failure mode it exists to end.
+    """
+    queue = (ROOT / "app/backend/services/generation_queue.py").read_text(encoding="utf-8")
+    assert '_emit(project_id, "warning"' in queue, (
+        "the queue no longer emits warnings on the stage the app listens for")
+    assert "warn=_warn" in queue, "Hooks.warn is not wired, so warnings fall back to stdout"
+
+    store = (ROOT / "app/frontend/src/stores/queueStore.ts").read_text(encoding="utf-8")
+    assert "msg.stage === 'warning'" in store, "the store no longer recognises a warning"
+    assert "warnings: Record<string, string[]>" in store, "the warnings list is gone"
+    # The invariant is an ordering, not a shape: the warning is recognised, and the
+    # function leaves, before anything writes to `progress`.
+    at_warning = store.index("msg.stage === 'warning'")
+    at_progress = store.index("progress: { ...s.progress")
+    assert at_warning < at_progress, (
+        "the progress write comes first, so a warning reaches the bar before the branch "
+        "that was meant to catch it")
+    # A bare `return` on its own line, not any return: the branch also contains
+    # `return had.includes(text)` inside a set() callback, and substring-matching
+    # "return" passes on code with the guard deleted. Checked by deleting it.
+    between = [ln.strip() for ln in store[at_warning:at_progress].splitlines()]
+    assert "return" in between, (
+        "no bare return between recognising a warning and writing to `progress`: the "
+        "warning falls through and blanks the bar")
+
+    # And a surface that sets no `warn` still sees warnings, rather than losing them.
+    from app.backend.pipeline import stages as ST
+    said = []
+    assert ST.Hooks(log=said.append).warn is None
+    ST.Hooks(log=said.append).warning("fell back")
+    assert said == ["fell back"], said
+    loud = []
+    ST.Hooks(log=said.append, warn=loud.append).warning("own channel")
+    assert loud == ["own channel"] and said == ["fell back"], (loud, said)
+
+
+def test_render_opts_models_do_not_diverge():
+    """/generation and /batch take the same options object, because they used not to."""
+    from app.backend.routes import batch as B
+    from app.backend.routes import generation as G
+    assert B.RenderOpts is G.RenderOpts
+    assert not hasattr(B, "BatchRenderOpts"), "the divergent batch model came back"
+    defaults = G.RenderOpts().model_dump()
+    assert defaults["compute"] == "local", "the default moved off this machine"
+    assert defaults["interpolation"] is True and defaults["upscaling"] is False
+    assert defaults["consistency"] is None
+    for field in ("subtitles", "music", "interpolation", "upscaling", "consistency",
+                  "compute"):
+        assert field in defaults
+    # The frontend's own copy of the type has to carry the same fields, or the UI can
+    # silently stop sending one.
+    ts = (ROOT / "app/frontend/src/api/backend.ts").read_text(encoding="utf-8")
+    block = ts.split("export interface RenderOpts {", 1)[1].split("}", 1)[0]
+    for field in defaults:
+        assert field in block, f"RenderOpts in backend.ts is missing {field}"
+
+
 def test_setup_models_refuses_foreign_hosts_and_escaping_paths():
     sys.path.insert(0, str(ROOT / "scripts"))
     import setup_models as S
@@ -345,6 +592,70 @@ def test_setup_models_refuses_foreign_hosts_and_escaping_paths():
         for f in m.get("files", []):
             S.check_url(S.file_url(f))
             S.safe_dest(f)
+
+
+def test_setup_nodes_refuses_foreign_hosts_and_escaping_dirs():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import setup_nodes as N
+    for bad in ("http://github.com/x/y", "https://evil.example/x/y", "git@github.com:x/y",
+                "file:///etc/passwd", "https://github.com.evil.example/x/y"):
+        try:
+            N.check_url(bad)
+            raise AssertionError(f"accepted {bad}")
+        except ValueError:
+            pass
+    N.check_url("https://github.com/city96/ComfyUI-GGUF")
+    for bad in ("", "main", "HEAD", "6ea2651", "--upload-pack=calc.exe",
+                "6ea2651e7df66d7585f6ffee804b20e92fb38b8", "Z" * 40):
+        try:
+            N.check_commit(bad)
+            raise AssertionError(f"accepted commit {bad!r}")
+        except ValueError:
+            pass
+    N.check_commit("6ea2651e7df66d7585f6ffee804b20e92fb38b8a")
+    for bad in ("../../outside", "..", "a/b", "", "/abs"):
+        try:
+            N.safe_dest({"dir": bad})
+            raise AssertionError(f"dir escape accepted: {bad!r}")
+        except ValueError:
+            pass
+    assert N.safe_dest({"dir": "ComfyUI-GGUF"}).parent == N.NODES_DIR.resolve()
+    for n in N.catalog_nodes():
+        N.check_url(n["repo"])
+        N.check_commit(n["commit"])
+        N.safe_dest(n)
+
+
+def test_every_catalog_node_entry_has_a_pinned_commit():
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import setup_nodes as N
+    catalog = json.loads((ROOT / "installer/catalog.json").read_text(encoding="utf-8"))
+    seen = {}
+    for m in catalog["models"]:
+        for n in m.get("requires_custom_nodes", []):
+            assert isinstance(n, dict), f"{m['id']}: node entry is still a bare URL: {n!r}"
+            keys = set(n)
+            assert {"repo", "commit", "dir"} <= keys, f"{m['id']}: missing keys: {sorted(keys)}"
+            assert keys <= {"repo", "commit", "dir", "requirements"}, f"{m['id']}: {sorted(keys)}"
+            N.safe_requirements(n, N.safe_dest(n))
+            N.check_commit(n["commit"])
+            # the same node must be pinned to the same commit wherever it is named
+            assert seen.setdefault(n["dir"], n) == n, f"{n['dir']} pinned twice differently"
+    nodes = N.catalog_nodes(catalog)
+    assert {n["dir"] for n in nodes} == set(seen)
+    assert nodes, "the catalog declares no custom nodes"
+    for n in nodes:
+        assert n["models"], n["dir"]
+
+
+def test_doctor_node_list_comes_from_the_catalog():
+    src = (ROOT / "scripts/doctor.py").read_text(encoding="utf-8")
+    assert "ComfyUI-GGUF" not in src, "doctor.py still hardcodes a node directory name"
+    assert "ComfyUI-Frame-Interpolation" not in src
+    assert "catalog_nodes" in src, "doctor.py does not read the catalog's nodes"
+    tree = ast.parse(src)
+    names = [n for n in ast.walk(tree) if isinstance(n, ast.Name) and n.id == "NODES"]
+    assert not names, "doctor.py still has a NODES list"
 
 
 def test_story_character_keys_cannot_become_paths():
@@ -371,18 +682,30 @@ def test_sample_story_loads():
 
 
 def test_dialogue_story_loads_with_two_voices_and_silent_beats():
-    """A two-hander needs a voice per scene; a deadpan beat needs a slot with no words."""
+    """A two-hander needs a voice per scene; a deadpan beat needs a slot with no words.
+
+    Asserted through the spec rather than the raw story dict, because the spec is what
+    both surfaces render from and where the validation lives.
+    """
     sys.path.insert(0, str(ROOT / "scripts"))
     import render_story as R
-    s = R.load_story(ROOT / "stories" / "notes_of_panic.json")
-    voices = {sc["voice"] for sc in s["scenes"] if sc.get("narration")}
-    assert len(voices) >= 2, voices
-    silent = [sc for sc in s["scenes"] if not sc.get("narration", "").strip()]
-    assert silent and all(0.2 <= sc["silence"] <= 5.0 for sc in silent)
-    for sc in s["scenes"]:
-        assert "{" not in R.fill(sc["prompt"], s), sc["prompt"]
-        for c in sc.get("cast", []):
-            assert c in s["characters"], c
+    from app.backend.pipeline import render_spec as RS
+    story = R.load_story(ROOT / "stories" / "notes_of_panic.json")
+    spec = RS.story_to_spec(story)
+
+    speaking = [sc for sc in spec.scenes if sc.narration.strip()]
+    silent = [sc for sc in spec.scenes if not sc.narration.strip()]
+    assert len(({RS.scene_voice(sc, spec)[0] for sc in speaking})) >= 2
+    assert silent, "the fixture is meant to carry deadpan beats"
+    for sc in silent:
+        assert RS.MIN_SILENCE_S <= sc.silence <= RS.MAX_SILENCE_S, sc.silence
+    for sc in speaking:
+        assert sc.silence == 0.0, f"scene {sc.index} both speaks and holds a silence"
+    # Every placeholder resolves, and every named castmate exists.
+    for sc in spec.scenes:
+        assert "{" not in RS.fill(sc.motion, spec.characters), sc.motion
+        for key in sc.cast:
+            assert key in spec.characters, key
 
 
 def test_story_scene_must_say_something_or_hold_a_silence():
@@ -416,20 +739,6 @@ def test_captions_can_keep_sentence_case():
     assert ",60,60,1360,1" in sentence  # the style line carries the story's caption height
 
 
-if __name__ == "__main__":
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
-    failed = []
-    for name, fn in tests:
-        try:
-            fn()
-            print(f"  PASS  {name}")
-        except Exception as e:  # noqa: BLE001
-            failed.append(name)
-            print(f"  FAIL  {name}: {type(e).__name__}: {e}")
-    print(f"\n{len(tests) - len(failed)} passed, {len(failed)} failed")
-    raise SystemExit(1 if failed else 0)
-
-
 def test_a_silent_beat_contributes_no_caption_words():
     # The bug this pins: a silent scene carries no "narration" key at all, and the
     # edit stage used to index it directly and die after three hours of rendering.
@@ -446,27 +755,15 @@ def test_a_silent_beat_contributes_no_caption_words():
     assert E.caption_words([{"silence": 3.0}], [3.0], [[]], 0.35) == []
 
 
-def test_clip_size_override_is_validated():
-    """Wan needs both sides on a 32 grid, and a bad size must fail at load, not hours in."""
-    sys.path.insert(0, str(ROOT / "scripts"))
-    import render_story as R
-    base = json.loads((ROOT / "stories" / "notes_of_panic.json").read_text(encoding="utf-8"))
-    with tempfile.TemporaryDirectory() as d:
-        p = Path(d) / "s.json"
-
-        def written(size):
-            st = dict(base)
-            st.pop("clip_size", None)
-            if size is not None:
-                st["clip_size"] = size
-            p.write_text(json.dumps(st), encoding="utf-8")
-            return p
-
-        assert R.load_story(written([704, 1280]))["clip_size"] == [704, 1280]
-        assert R.load_story(written(None)).get("clip_size") is None
-        for bad in ([700, 1280], [704], "704x1280", [704, 1280, 1], [0, 32]):
-            try:
-                R.load_story(written(bad))
-                raise AssertionError(f"clip_size {bad!r} was accepted")
-            except SystemExit:
-                pass
+if __name__ == "__main__":
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    failed = []
+    for name, fn in tests:
+        try:
+            fn()
+            print(f"  PASS  {name}")
+        except Exception as e:  # noqa: BLE001
+            failed.append(name)
+            print(f"  FAIL  {name}: {type(e).__name__}: {e}")
+    print(f"\n{len(tests) - len(failed)} passed, {len(failed)} failed")
+    raise SystemExit(1 if failed else 0)

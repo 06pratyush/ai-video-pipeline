@@ -1,6 +1,6 @@
 {
   "name": "ai-video-studio",
-  "version": "2.0.1",
+  "version": "2.2.0",
   "description": "AI Video Studio — generate cinematic videos from text, fully local",
   "author": {
     "name": "Hallucinated Lab",
@@ -23,6 +23,8 @@
     "preview":       "vite preview"
   },
   "dependencies": {
+    "@fontsource-variable/geist": "^5.2.0",
+    "@fontsource-variable/geist-mono": "^5.2.0",
     "clsx": "^2.1.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
@@ -61,21 +63,12 @@
       "package.json"
     ],
     "extraResources": [
-      {
-        "from": "../../installer",
-        "to": "installer",
-        "filter": ["**/*"]
-      },
-      {
-        "from": "../skills",
-        "to": "skills",
-        "filter": ["**/*.json"]
-      },
-      {
-        "from": "../backend",
-        "to": "backend",
-        "filter": ["**/*.py", "requirements.txt"]
-      }
+      { "from": "../../installer", "to": "studio/installer", "filter": ["**/*.py", "**/*.json"] },
+      { "from": "../../scripts",   "to": "studio/scripts",   "filter": ["*.py"] },
+      { "from": "../skills",       "to": "studio/app/skills",    "filter": ["**/*.json"] },
+      { "from": "../workflows",    "to": "studio/app/workflows", "filter": ["**/*.json"] },
+      { "from": "../config",       "to": "studio/app/config",    "filter": ["remote.example.json"] },
+      { "from": "../backend",      "to": "studio/app/backend",   "filter": ["**/*.py", "requirements.txt", "!tests/**"] }
     ],
     "asar": true,
     "compression": "maximum",

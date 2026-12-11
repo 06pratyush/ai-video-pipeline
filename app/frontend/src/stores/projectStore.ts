@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { api, Project, Scene, ProjectCreate } from '@/api/backend'
+import { api, Character, Project, Scene, ProjectCreate } from '@/api/backend'
 
 interface ProjectStore {
   projects: Project[]
@@ -11,7 +11,9 @@ interface ProjectStore {
   fetchProjects: () => Promise<void>
   setActiveProject: (id: string | null) => void
   createProject: (data: ProjectCreate) => Promise<Project>
-  updateProject: (id: string, data: Partial<ProjectCreate>) => Promise<void>
+  updateProject: (id: string, data: Partial<ProjectCreate> & {
+    characters?: Record<string, Character>
+  }) => Promise<void>
   deleteProject: (id: string) => Promise<void>
   fetchScenes: (projectId: string) => Promise<void>
   updateScene: (projectId: string, sceneId: string, data: Partial<Scene>) => Promise<void>
