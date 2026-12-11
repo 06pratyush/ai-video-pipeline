@@ -1,6 +1,10 @@
 {
   "title": "Notes of Panic",
   "aspect_ratio": "9:16",
+  "clip_size": [
+    704,
+    1280
+  ],
   "voice": "af_heart",
   "voice_speed": 1.0,
   "style": "Pixar-style 3D animated film, stylized expressive 3D characters, soft global illumination, warm amber cinematic lighting, volumetric golden god-rays, drifting dust motes, deep burgundy and espresso wood and dark bottle-green palette with muted gold, physically accurate glass and liquid shaders, rich detailed fabric and paper textures, shallow depth of field, creamy bokeh, high quality animation",

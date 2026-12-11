@@ -302,7 +302,11 @@ def ensure_clips(spec: RenderSpec, ws: Workspace, hooks: Hooks = _HOOKS, *,
     from app.backend.pipeline.wan_client import WanVideoClient, frames_for_seconds
     ws.mkdirs()
     keyframes = dict(keyframes or {})
-    width, height = render_spec.video_size(spec.aspect_ratio)
+    width, height = render_spec.clip_render_size(spec)
+    if spec.clip_size:
+        default = render_spec.video_size(spec.aspect_ratio)
+        hooks.log(f"  clips: rendering at {width}x{height} by the story's clip_size, "
+                  f"not {default[0]}x{default[1]} -- several times the time per clip")
     wans: dict[str, WanVideoClient] = {}
     out: dict[int, Path] = {}
 

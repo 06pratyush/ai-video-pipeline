@@ -29,6 +29,10 @@ MAX_CLIP_S = 5.0  # Wan2.2 TI2V-5B is trained for clips up to about this long
 # MIN_SILENCE_S it is not a beat, over MAX_SILENCE_S it is longer than Wan can animate.
 # Out-of-range values are refused rather than clamped -- a story asking for thirty seconds
 # of silence means something, and quietly giving it five would betray that.
+# Wan needs both sides of a clip on a 32-pixel grid; a size off the grid fails inside
+# ComfyUI rather than at load, which is hours too late.
+CLIP_GRID = 32
+
 MIN_SILENCE_S, MAX_SILENCE_S = 0.2, 5.0
 MIN_SPEED, MAX_SPEED = 0.5, 2.0  # outside this Kokoro either slurs or gabbles
 
@@ -139,6 +143,7 @@ class RenderSpec:
     upscale: bool = False
     music: str | None = None
     music_seed: int = 42
+    clip_size: tuple[int, int] | None = None  # None takes the aspect ratio's default
     backend: BackendSpec = field(default_factory=BackendSpec)
 
     def scene(self, index: int) -> SceneSpec:
@@ -158,6 +163,19 @@ def video_size(aspect_ratio: str) -> tuple[int, int]:
     if aspect_ratio not in SIZES:
         raise SpecError(f"aspect_ratio must be one of {sorted(SIZES)}, not {aspect_ratio!r}")
     return SIZES[aspect_ratio]
+
+
+def clip_render_size(spec: "RenderSpec") -> tuple[int, int]:
+    """The size Wan animates at: the story's own ``clip_size``, else the ratio's default.
+
+    ``SIZES`` is well below what Wan2.2 TI2V-5B is trained at -- 480x832 against 704x1280
+    for 9:16 -- and the keyframe stage already produces more detail than the clip stage
+    keeps, so the default throws away detail that has been paid for. A story may ask for
+    the model's native size instead, at roughly 4.3x the time per frame per step on an
+    8 GB card: more than the 2.26x pixel ratio, because the larger latents force
+    offloading. Opt-in for that reason, and recorded as [GAP-23] in CONTEXT.md.
+    """
+    return spec.clip_size or video_size(spec.aspect_ratio)
 
 
 def final_size(aspect_ratio: str) -> tuple[int, int]:
@@ -369,6 +387,20 @@ def story_to_spec(story: Mapping) -> RenderSpec:
     aspect = story.get("aspect_ratio", "9:16")
     video_size(aspect)  # raises on an unknown ratio before anything expensive starts
 
+    # A size off the 32-pixel grid is refused here rather than by ComfyUI mid-render.
+    # No separate ``bool`` guard: True and False are ints of 1 and 0, and the CLIP_GRID
+    # floor already excludes both, so such a guard could never fire. A mutation test
+    # proved that before this comment claimed otherwise.
+    clip_size = story.get("clip_size")
+    if clip_size is not None:
+        ok = (isinstance(clip_size, (list, tuple)) and len(clip_size) == 2
+              and all(isinstance(v, int)
+                      and v >= CLIP_GRID and v % CLIP_GRID == 0 for v in clip_size))
+        if not ok:
+            raise SpecError(f"clip_size must be [width, height], both whole multiples of "
+                            f"{CLIP_GRID} and at least {CLIP_GRID}, not {clip_size!r}")
+        clip_size = (int(clip_size[0]), int(clip_size[1]))
+
     raw_scenes = story.get("scenes") or []
     if not raw_scenes:
         raise SpecError("story has no scenes")
@@ -442,4 +474,5 @@ def story_to_spec(story: Mapping) -> RenderSpec:
         upscale=bool(story.get("upscale", False)),
         music=story.get("music"),
         music_seed=int(story.get("music_seed", 42)),
+        clip_size=clip_size,
     )

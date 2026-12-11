@@ -1240,6 +1240,52 @@ def test_a_silent_beat_is_never_sent_to_whisper_or_to_kokoro():
         assert len(durs) == 3 and durs[1] == 2.4, durs
 
 
+def test_clip_size_is_validated_at_load_not_hours_in():
+    """Wan needs both sides on a 32 grid, and a bad size must fail before any render."""
+    assert RS.story_to_spec(_one_scene_story()).clip_size is None
+    good = dict(_one_scene_story(), clip_size=[704, 1280])
+    assert RS.story_to_spec(good).clip_size == (704, 1280)
+
+    for bad in ([700, 1280], [704], "704x1280", [704, 1280, 1], [0, 32], [32, 0],
+                [-32, 32], [704.0, 1280.0], [True, 32], {"w": 704}, []):
+        try:
+            RS.story_to_spec(dict(_one_scene_story(), clip_size=bad))
+            raise AssertionError(f"clip_size {bad!r} was accepted")
+        except RS.SpecError:
+            pass
+
+
+def test_clip_size_overrides_only_the_clip_stage():
+    """It is the clip stage that was discarding detail; the keyframe already had it."""
+    plain = RS.story_to_spec(_one_scene_story())
+    big = RS.story_to_spec(dict(_one_scene_story(), clip_size=[704, 1280]))
+    assert RS.clip_render_size(plain) == RS.video_size(plain.aspect_ratio)
+    assert RS.clip_render_size(big) == (704, 1280)
+    # The keyframe size is still derived from the aspect ratio, as before: a story asking
+    # for a bigger clip is not asking for a differently framed keyframe.
+    from app.backend.pipeline import image_client
+    assert (image_client.keyframe_size(*RS.video_size(big.aspect_ratio))
+            == image_client.keyframe_size(*RS.video_size(plain.aspect_ratio)))
+
+
+def test_the_clip_stage_renders_at_the_size_the_story_asked_for():
+    """The one that matters: the override must reach Wan, not just the spec."""
+    story = dict(_one_scene_story(), clip_size=[704, 1280])
+    spec = RS.story_to_spec(story)
+    default = RS.video_size(spec.aspect_ratio)
+    with _no_gpu():
+        with _no_wan() as calls:
+            ST.ensure_clips(spec, _ws(), durations=[3.0])
+        assert calls, "the stub was never called"
+        assert (calls[0]["width"], calls[0]["height"]) == (704, 1280), calls[0]
+        assert (calls[0]["width"], calls[0]["height"]) != default
+
+        # And without it, the aspect ratio's default still reaches Wan.
+        with _no_wan() as calls:
+            ST.ensure_clips(RS.story_to_spec(_one_scene_story()), _ws(), durations=[3.0])
+        assert (calls[0]["width"], calls[0]["height"]) == default, calls[0]
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = []
