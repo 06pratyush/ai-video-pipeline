@@ -25,6 +25,25 @@ PAD_S = 0.35      # breath after each narration line
 XFADE_S = 0.4     # dissolve between scenes
 MAX_CLIP_S = 5.0  # Wan2.2 TI2V-5B is trained for clips up to about this long
 
+# A wordless beat still costs a clip to render, so it is bounded at both ends: under
+# MIN_SILENCE_S it is not a beat, over MAX_SILENCE_S it is longer than Wan can animate.
+# Out-of-range values are refused rather than clamped -- a story asking for thirty seconds
+# of silence means something, and quietly giving it five would betray that.
+# Wan needs both sides of a clip on a 32-pixel grid; a size off the grid fails inside
+# ComfyUI rather than at load, which is hours too late.
+CLIP_GRID = 32
+
+MIN_SILENCE_S, MAX_SILENCE_S = 0.2, 5.0
+MIN_SPEED, MAX_SPEED = 0.5, 2.0  # outside this Kokoro either slurs or gabbles
+
+# The voices a story may name. Duplicated from pipeline/kokoro_tts.py on purpose: a
+# mistyped voice is then refused as the story loads, rather than after the voice stage has
+# loaded a model. Importing the real list would pull numpy and soundfile into a module
+# every route imports; the copy is pinned by test_the_specs_voice_list_matches_kokoros,
+# which fails if either side gains or loses a voice.
+VOICES = ("af_heart", "af_bella", "af_sarah", "af_nicole",
+          "am_adam", "am_michael", "bf_emma", "bm_george")
+
 # A character key becomes a filename (refs/<key>.png), so it may not become a path.
 KEY_RE = re.compile(r"^[a-z0-9_-]{1,40}$")
 
@@ -84,6 +103,9 @@ class SceneSpec:
     camera: str | None = None        # free text, or a key of CAMERA_MOVES
     continue_from_prev: bool = False
     transition: str = "dissolve"     # how the NEXT scene arrives: "cut" or "dissolve"
+    silence: float = 0.0             # a wordless beat in seconds; 0 means the scene speaks
+    voice: str | None = None         # who says this line; None takes the story's voice
+    voice_speed: float | None = None  # None takes the story's speed
 
 
 @dataclass(frozen=True)
@@ -121,6 +143,7 @@ class RenderSpec:
     upscale: bool = False
     music: str | None = None
     music_seed: int = 42
+    clip_size: tuple[int, int] | None = None  # None takes the aspect ratio's default
     backend: BackendSpec = field(default_factory=BackendSpec)
 
     def scene(self, index: int) -> SceneSpec:
@@ -140,6 +163,19 @@ def video_size(aspect_ratio: str) -> tuple[int, int]:
     if aspect_ratio not in SIZES:
         raise SpecError(f"aspect_ratio must be one of {sorted(SIZES)}, not {aspect_ratio!r}")
     return SIZES[aspect_ratio]
+
+
+def clip_render_size(spec: "RenderSpec") -> tuple[int, int]:
+    """The size Wan animates at: the story's own ``clip_size``, else the ratio's default.
+
+    ``SIZES`` is well below what Wan2.2 TI2V-5B is trained at -- 480x832 against 704x1280
+    for 9:16 -- and the keyframe stage already produces more detail than the clip stage
+    keeps, so the default throws away detail that has been paid for. A story may ask for
+    the model's native size instead, at roughly 4.3x the time per frame per step on an
+    8 GB card: more than the 2.26x pixel ratio, because the larger latents force
+    offloading. Opt-in for that reason, and recorded as [GAP-23] in CONTEXT.md.
+    """
+    return spec.clip_size or video_size(spec.aspect_ratio)
 
 
 def final_size(aspect_ratio: str) -> tuple[int, int]:
@@ -281,6 +317,31 @@ def camera_phrase(sc: SceneSpec) -> str | None:
     return CAMERA_MOVES.get((sc.camera or "").strip().lower()) or sc.camera
 
 
+def _checked_voice(voice, speed, where: str) -> tuple[str | None, float | None]:
+    """Validate a voice name and speed, naming *where* the bad one is. None passes through."""
+    if voice is not None and voice not in VOICES:
+        raise SpecError(f"{where} voice must be one of {', '.join(VOICES)}, not {voice!r}")
+    if speed is not None:
+        try:
+            speed = float(speed)
+        except (TypeError, ValueError):
+            raise SpecError(f"{where} voice_speed must be a number") from None
+        if not MIN_SPEED <= speed <= MAX_SPEED:
+            raise SpecError(f"{where} voice_speed must be between {MIN_SPEED:g} and "
+                            f"{MAX_SPEED:g}, not {speed:g}")
+    return voice, speed
+
+
+def scene_voice(sc: SceneSpec, spec: RenderSpec) -> tuple[str, float]:
+    """Who says this line, and how fast: the scene's own choice, else the story's.
+
+    A two-hander names a voice per scene. Everything written before dialogue existed names
+    one voice for the whole film and inherits it here, so those stories are unaffected.
+    """
+    return (sc.voice or spec.voice,
+            spec.voice_speed if sc.voice_speed is None else sc.voice_speed)
+
+
 def clip_prompt(sc: SceneSpec, spec: RenderSpec, *, has_start_image: bool) -> str:
     """What Wan is told.
 
@@ -326,14 +387,42 @@ def story_to_spec(story: Mapping) -> RenderSpec:
     aspect = story.get("aspect_ratio", "9:16")
     video_size(aspect)  # raises on an unknown ratio before anything expensive starts
 
+    # A size off the 32-pixel grid is refused here rather than by ComfyUI mid-render.
+    # No separate ``bool`` guard: True and False are ints of 1 and 0, and the CLIP_GRID
+    # floor already excludes both, so such a guard could never fire. A mutation test
+    # proved that before this comment claimed otherwise.
+    clip_size = story.get("clip_size")
+    if clip_size is not None:
+        ok = (isinstance(clip_size, (list, tuple)) and len(clip_size) == 2
+              and all(isinstance(v, int)
+                      and v >= CLIP_GRID and v % CLIP_GRID == 0 for v in clip_size))
+        if not ok:
+            raise SpecError(f"clip_size must be [width, height], both whole multiples of "
+                            f"{CLIP_GRID} and at least {CLIP_GRID}, not {clip_size!r}")
+        clip_size = (int(clip_size[0]), int(clip_size[1]))
+
     raw_scenes = story.get("scenes") or []
     if not raw_scenes:
         raise SpecError("story has no scenes")
 
     scenes = []
     for i, sc in enumerate(raw_scenes, 1):
+        # A scene either says something or holds a deliberate beat of silence. Both own a
+        # slot on the timeline; only a speaking one has words to time captions against.
+        silence = 0.0
         if not sc.get("narration"):
-            raise SpecError(f"scene {i} has no narration")
+            if sc.get("silence") is None:
+                raise SpecError(f"scene {i} has no narration: give it one, or a silence "
+                                f"in seconds")
+            try:
+                silence = float(sc["silence"])
+            except (TypeError, ValueError):
+                raise SpecError(f"scene {i} silence must be a number of seconds") from None
+            if not MIN_SILENCE_S <= silence <= MAX_SILENCE_S:
+                raise SpecError(f"scene {i} silence must be between {MIN_SILENCE_S:g} and "
+                                f"{MAX_SILENCE_S:g} seconds, not {silence:g}")
+        sc_voice, sc_speed = _checked_voice(sc.get("voice"), sc.get("voice_speed"),
+                                            f"scene {i}")
         if not sc.get("prompt") and not sc.get("motion"):
             raise SpecError(f"scene {i} has neither a prompt nor a motion description")
         if "keyframe_end" in sc:
@@ -350,7 +439,7 @@ def story_to_spec(story: Mapping) -> RenderSpec:
             raise SpecError(f"scene {i} transition must be one of {', '.join(TRANSITIONS)}")
         scenes.append(SceneSpec(
             index=i,
-            narration=sc["narration"],
+            narration=sc.get("narration") or "",
             composition=sc.get("keyframe") or sc.get("prompt") or sc["motion"],
             # Stories written before the split have only "prompt"; it stays the motion source
             # so their behaviour is unchanged apart from losing the appended style suffix.
@@ -362,11 +451,15 @@ def story_to_spec(story: Mapping) -> RenderSpec:
             continue_from_prev=bool(sc.get("continue",
                                            story.get("continue_from_previous", False))),
             transition=transition,
+            silence=silence,
+            voice=sc_voice,
+            voice_speed=sc_speed,
         ))
 
     clip = ClipSettings(**{k: v for k, v in (story.get("clip") or {}).items()
                           if k in ClipSettings.__dataclass_fields__})
-    voice = story.get("voice", "bm_george")
+    voice, story_speed = _checked_voice(story.get("voice", "bm_george"),
+                                        story.get("voice_speed", 1.0), "story")
     return RenderSpec(
         title=story.get("title", "untitled"),
         style=story.get("style", ""),
@@ -376,9 +469,10 @@ def story_to_spec(story: Mapping) -> RenderSpec:
         keyframe_engine=engine,
         clip=clip,
         voice=voice,
-        voice_speed=float(story.get("voice_speed", 1.0)),
+        voice_speed=float(story_speed),
         smooth=bool(story.get("smooth", True)),
         upscale=bool(story.get("upscale", False)),
         music=story.get("music"),
         music_seed=int(story.get("music_seed", 42)),
+        clip_size=clip_size,
     )

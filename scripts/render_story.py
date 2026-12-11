@@ -103,25 +103,50 @@ def _free_torch():
 # --------------------------------------------------------------------------- stages
 
 
+def _silence_wav(path: Path, seconds: float, sample_rate: int = 24000) -> float:
+    """Write a wordless beat, returning the duration actually written.
+
+    The edit stage measures every slot from a real file, so a deadpan pause has to be one
+    too. The length is taken from the samples written rather than from *seconds*, because
+    a slot that disagrees with its own audio by a frame drifts the whole timeline.
+    """
+    import numpy as np
+    import soundfile as sf
+    path.parent.mkdir(parents=True, exist_ok=True)
+    n = int(seconds * sample_rate)
+    sf.write(str(path), np.zeros(n, dtype="float32"), sample_rate)
+    return n / sample_rate
+
+
 def stage_voice(spec: RS.RenderSpec, ws: ST.Workspace, only=None, **_):
     from app.backend.pipeline import whisper_client
     from app.backend.pipeline.kokoro_tts import KokoroTTSClient
     audio = ws.root / "audio"
     dur_file = audio / "durations.json"
     durs = json.loads(dur_file.read_text()) if dur_file.exists() else []
-    tts, redone = None, False
+    # One client per (voice, speed) the story actually uses: a two-hander loads two, a
+    # single-voice story one, and a story of nothing but silent beats none at all.
+    clients: dict[tuple[str, float], KokoroTTSClient] = {}
+    redone = False
     for sc in spec.scenes:
         wav = ws.audio(sc.index)
         if not ST.wanted(sc.index, wav, only) and len(durs) >= sc.index:
             continue
-        tts = tts or KokoroTTSClient(voice=spec.voice, speed=spec.voice_speed,
-                                     lang="b" if spec.voice.startswith("b") else "a")
-        _, dur = tts.generate(sc.narration, str(wav))
+        if not sc.narration.strip():
+            dur = _silence_wav(wav, sc.silence)
+            log(f"  voice {sc.index:02d}: {dur:.2f}s silent beat")
+        else:
+            voice, speed = RS.scene_voice(sc, spec)
+            tts = clients.get((voice, speed))
+            if tts is None:
+                tts = clients[(voice, speed)] = KokoroTTSClient(
+                    voice=voice, speed=speed, lang="b" if voice.startswith("b") else "a")
+            _, dur = tts.generate(sc.narration, str(wav))
+            log(f"  voice {sc.index:02d}: {dur:.2f}s as {voice} on {tts.device}")
         durs = durs[:sc.index - 1] + [round(dur, 3)] + durs[sc.index:]
         redone = True
-        log(f"  voice {sc.index:02d}: {dur:.2f}s on {tts.device}")
     dur_file.write_text(json.dumps(durs))
-    tts = None
+    clients.clear()
     _free_torch()
     words_file = audio / "words.json"
     if redone or not words_file.exists():
@@ -129,7 +154,10 @@ def stage_voice(spec: RS.RenderSpec, ws: ST.Workspace, only=None, **_):
             log("  WARNING: faster-whisper is not installed; captions will be timed by word "
                 "length instead of by the voice (pip install faster-whisper)")
         else:
-            heard = [whisper_client.word_timestamps(str(ws.audio(sc.index)), "small.en")
+            # Nothing is said in a silent beat, so there is nothing to time. Handing
+            # whisper a flat waveform invites it to invent words for it.
+            heard = [[] if not sc.narration.strip()
+                     else whisper_client.word_timestamps(str(ws.audio(sc.index)), "small.en")
                      for sc in spec.scenes]
             words_file.write_text(json.dumps(heard))
             log(f"  words: {sum(len(h) for h in heard)} timed on {whisper_client._device()[0]}")

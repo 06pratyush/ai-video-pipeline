@@ -1070,6 +1070,222 @@ def test_motion_stats_tells_an_exposure_pulse_from_a_morph():
         assert sweep.reading({"motion_jerk": None, "bright_sd": 1.0}) == "-"
 
 
+def _one_scene_story(**scene_overrides):
+    """The smallest story story_to_spec accepts, with its single scene to vary.
+
+    Distinct from ``_story`` above, which builds a two-scene cast story; the overrides
+    here land on the scene, not on the story.
+    """
+    scene = {"narration": "A line.", "prompt": "a shot"}
+    scene.update(scene_overrides)
+    return {"title": "t", "style": "s", "scenes": [scene]}
+
+
+def test_the_specs_voice_list_matches_kokoros():
+    """render_spec copies the voice list so a typo fails at load. Pin the copy.
+
+    If this fails, a voice was added or removed on one side only: stories would either
+    be refused a voice Kokoro has, or accept one it does not.
+    """
+    from app.backend.pipeline.kokoro_tts import VOICES as REAL
+    assert tuple(REAL) == RS.VOICES, (tuple(REAL), RS.VOICES)
+
+
+def test_a_scene_holds_either_words_or_a_bounded_silence():
+    # Speaking scene: no silence, and that is not the same as a zero-length beat.
+    assert RS.story_to_spec(_one_scene_story()).scenes[0].silence == 0.0
+
+    # A wordless scene must say how long it holds for.
+    try:
+        RS.story_to_spec(_one_scene_story(narration=""))
+        raise AssertionError("a scene with neither narration nor silence was accepted")
+    except RS.SpecError as e:
+        assert "silence" in str(e)
+
+    # Inside the bounds it is kept exactly, not rounded or clamped.
+    assert RS.story_to_spec(_one_scene_story(narration="", silence=2.6)).scenes[0].silence == 2.6
+    for edge in (RS.MIN_SILENCE_S, RS.MAX_SILENCE_S):
+        assert RS.story_to_spec(_one_scene_story(narration="", silence=edge)).scenes[0].silence == edge
+
+    # Outside them it is refused rather than quietly shortened, so a story asking for
+    # thirty seconds of silence hears about it before anything renders.
+    for bad in (0.0, 0.19, 5.01, 30, "soon", None):
+        try:
+            RS.story_to_spec(_one_scene_story(narration="", silence=bad))
+            raise AssertionError(f"silence {bad!r} was accepted")
+        except RS.SpecError:
+            pass
+
+
+def test_a_two_hander_resolves_a_voice_per_scene():
+    story = {"title": "t", "style": "s", "voice": "af_heart", "voice_speed": 1.0,
+             "scenes": [{"narration": "Hello.", "prompt": "a"},
+                        {"narration": "Hello yourself.", "prompt": "b",
+                         "voice": "bm_george", "voice_speed": 0.95},
+                        {"narration": "", "silence": 2.0, "prompt": "c"}]}
+    spec = RS.story_to_spec(story)
+    # Scene 1 says nothing about a voice, so it inherits the story's.
+    assert RS.scene_voice(spec.scenes[0], spec) == ("af_heart", 1.0)
+    # Scene 2 names its own, speed included.
+    assert RS.scene_voice(spec.scenes[1], spec) == ("bm_george", 0.95)
+    # A scene may override only the speed and keep the story's speaker.
+    only_speed = RS.story_to_spec(_one_scene_story(voice_speed=1.2))
+    assert RS.scene_voice(only_speed.scenes[0], only_speed)[0] == only_speed.voice
+    assert RS.scene_voice(only_speed.scenes[0], only_speed)[1] == 1.2
+
+    # A voice Kokoro does not have is refused at load, on either level.
+    for story_kwargs in ({"voice": "af_nobody"}, {"voice_speed": 4.0}):
+        bad = dict(_one_scene_story(), **story_kwargs)
+        try:
+            RS.story_to_spec(bad)
+            raise AssertionError(f"story {story_kwargs!r} was accepted")
+        except RS.SpecError:
+            pass
+    for scene_kwargs in ({"voice": "af_nobody"}, {"voice_speed": 0.1},
+                         {"voice_speed": "quick"}):
+        try:
+            RS.story_to_spec(_one_scene_story(**scene_kwargs))
+            raise AssertionError(f"scene {scene_kwargs!r} was accepted")
+        except RS.SpecError:
+            pass
+
+
+def test_a_silent_beat_writes_a_slot_of_the_length_it_claims():
+    """The duration returned must match the file, or the timeline drifts under it."""
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import render_story as R
+    import soundfile as sf
+    with tempfile.TemporaryDirectory() as d:
+        wav = Path(d) / "beat.wav"
+        # 2.6 s is a whole number of samples, so it would pass even if the function
+        # returned its argument. 2.6111 s is not: 62666 samples is 2.611083... s, so this
+        # only passes if the duration really comes from the file that was written.
+        asked = 2.6111
+        reported = R._silence_wav(wav, asked)
+        data, sr = sf.read(str(wav))
+        assert sr == 24000, sr
+        assert len(data) / sr == reported, (len(data), sr, reported)
+        assert reported != asked, "the slot should be measured in samples, not in seconds"
+        assert abs(reported - asked) < 1 / sr, (reported, asked)
+        assert not data.any(), "a silent beat must actually be silent"
+
+
+@contextmanager
+def _no_voice_models():
+    """Swap Kokoro and faster-whisper for stubs that record what they were asked to do."""
+    from app.backend.pipeline import kokoro_tts as KT
+    from app.backend.pipeline import whisper_client as WH
+    real = (KT.KokoroTTSClient, WH.is_available, WH.word_timestamps, WH._device)
+    spoken: list[tuple[str, str, float]] = []
+    timed: list[str] = []
+
+    class _FakeTTS:
+        device = "cpu"
+
+        def __init__(self, voice="af_sarah", speed=1.0, lang="a"):
+            self.voice, self.speed = voice, speed
+
+        def generate(self, text, output_path):
+            import numpy as np
+            import soundfile as sf
+            Path(output_path).parent.mkdir(parents=True, exist_ok=True)
+            sf.write(output_path, np.zeros(24000, dtype="float32"), 24000)
+            spoken.append((text, self.voice, self.speed))
+            return output_path, 1.0
+
+    def _timestamps(path, model):
+        timed.append(Path(path).name)
+        return [{"word": "x", "start": 0.0, "end": 0.3}]
+
+    KT.KokoroTTSClient = _FakeTTS
+    WH.is_available = lambda: True
+    WH.word_timestamps = _timestamps
+    WH._device = lambda: ("cpu", "int8")
+    try:
+        yield spoken, timed
+    finally:
+        KT.KokoroTTSClient, WH.is_available, WH.word_timestamps, WH._device = real
+
+
+def test_a_silent_beat_is_never_sent_to_whisper_or_to_kokoro():
+    """A flat waveform has no words, and whisper invents some if asked.
+
+    This is the one part of a silent beat no other test reaches: the stage must skip both
+    models for it and still write a slot, so the words file lines up with the scenes.
+    """
+    sys.path.insert(0, str(ROOT / "scripts"))
+    import render_story as R
+    story = {"title": "t", "style": "s", "voice": "af_heart",
+             "scenes": [{"narration": "Say no more.", "prompt": "a"},
+                        {"narration": "", "silence": 2.4, "prompt": "b"},
+                        {"narration": "Notes of wet pavement.", "prompt": "c",
+                         "voice": "bm_george"}]}
+    spec = RS.story_to_spec(story)
+    with tempfile.TemporaryDirectory() as d:
+        ws = ST.Workspace(Path(d))
+        with _no_voice_models() as (spoken, timed):
+            R.stage_voice(spec, ws)
+
+        # Kokoro was given the two spoken lines only, each in its own voice.
+        assert [t for t, _, _ in spoken] == ["Say no more.", "Notes of wet pavement."], spoken
+        assert [v for _, v, _ in spoken] == ["af_heart", "bm_george"], spoken
+        # Whisper was given those two files and not the silent one.
+        assert timed == ["01.wav", "03.wav"], timed
+        # The words file still has a row per scene, the beat's being empty, so captions
+        # and durations cannot slip out of step with the scene list.
+        heard = json.loads((ws.root / "audio" / "words.json").read_text(encoding="utf-8"))
+        assert len(heard) == 3 and heard[1] == [] and heard[0] and heard[2], heard
+        # And the beat still owns a slot of its own length.
+        durs = json.loads((ws.root / "audio" / "durations.json").read_text(encoding="utf-8"))
+        assert len(durs) == 3 and durs[1] == 2.4, durs
+
+
+def test_clip_size_is_validated_at_load_not_hours_in():
+    """Wan needs both sides on a 32 grid, and a bad size must fail before any render."""
+    assert RS.story_to_spec(_one_scene_story()).clip_size is None
+    good = dict(_one_scene_story(), clip_size=[704, 1280])
+    assert RS.story_to_spec(good).clip_size == (704, 1280)
+
+    for bad in ([700, 1280], [704], "704x1280", [704, 1280, 1], [0, 32], [32, 0],
+                [-32, 32], [704.0, 1280.0], [True, 32], {"w": 704}, []):
+        try:
+            RS.story_to_spec(dict(_one_scene_story(), clip_size=bad))
+            raise AssertionError(f"clip_size {bad!r} was accepted")
+        except RS.SpecError:
+            pass
+
+
+def test_clip_size_overrides_only_the_clip_stage():
+    """It is the clip stage that was discarding detail; the keyframe already had it."""
+    plain = RS.story_to_spec(_one_scene_story())
+    big = RS.story_to_spec(dict(_one_scene_story(), clip_size=[704, 1280]))
+    assert RS.clip_render_size(plain) == RS.video_size(plain.aspect_ratio)
+    assert RS.clip_render_size(big) == (704, 1280)
+    # The keyframe size is still derived from the aspect ratio, as before: a story asking
+    # for a bigger clip is not asking for a differently framed keyframe.
+    from app.backend.pipeline import image_client
+    assert (image_client.keyframe_size(*RS.video_size(big.aspect_ratio))
+            == image_client.keyframe_size(*RS.video_size(plain.aspect_ratio)))
+
+
+def test_the_clip_stage_renders_at_the_size_the_story_asked_for():
+    """The one that matters: the override must reach Wan, not just the spec."""
+    story = dict(_one_scene_story(), clip_size=[704, 1280])
+    spec = RS.story_to_spec(story)
+    default = RS.video_size(spec.aspect_ratio)
+    with _no_gpu():
+        with _no_wan() as calls:
+            ST.ensure_clips(spec, _ws(), durations=[3.0])
+        assert calls, "the stub was never called"
+        assert (calls[0]["width"], calls[0]["height"]) == (704, 1280), calls[0]
+        assert (calls[0]["width"], calls[0]["height"]) != default
+
+        # And without it, the aspect ratio's default still reaches Wan.
+        with _no_wan() as calls:
+            ST.ensure_clips(RS.story_to_spec(_one_scene_story()), _ws(), durations=[3.0])
+        assert (calls[0]["width"], calls[0]["height"]) == default, calls[0]
+
+
 if __name__ == "__main__":
     tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
     failed = []
