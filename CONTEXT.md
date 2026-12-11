@@ -650,3 +650,27 @@
 - **Context Modifications:** None. Every open PR here appends to this file's tail, so each one conflicts as soon as another merges; resolving by timestamp order is the standing answer.
 
 ---
+
+- **Timestamp:** 2026-12-11T19:23:38Z
+- **Trigger Event:** User request: make the README's Linux download names match the v2.3.0 release.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `README.md` (Install section)
+- **Intent:** The README listed `x64` for both Linux files; electron-builder names them `x86_64.AppImage` and `amd64.deb`.
+- **Bugs Discovered:** None beyond the wrong names.
+- **Fixes Applied:** The two filenames now match the published release assets.
+- **Verification:** Compared against the asset list of release v2.3.0 on GitHub.
+- **Context Modifications:** None.
+
+---
+
+- **Timestamp:** 2026-12-11T20:28:10Z
+- **Trigger Event:** Auto-fix reported PR #18 conflicting with `main` again, after PR #21 merged and moved `main` to `a900e63`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Take main's new entry without dropping this branch's, and prove the design source files came through the merge untouched.
+- **Bugs Discovered:** None. Second consecutive mechanical re-sync of this branch: it carries only `design/` plus its own log entry, so nothing it owns can collide with main's code.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 19:21:25Z before 19:23:38Z, separated by the file's own `---` rule. Nothing else changed.
+- **Verification:** 0 markers. 45 distinct entries in timestamp order; nothing lost from either side, nothing invented; the lone duplicate timestamp is the pre-existing `2026-11-25T13:08:38Z`. `git diff 328e894 -- design/` is empty, so the 9 design source files are byte-identical to the pre-merge head and still 9 files against main. `CONTEXT.md` is the only file differing from both parents. No test suite run: this PR touches no code.
+- **Context Modifications:** None.
+
+---
