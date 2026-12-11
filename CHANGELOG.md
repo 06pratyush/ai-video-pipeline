@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+- **A proper Windows installer**, in the app's own look. It asks whether you want a desktop
+  shortcut, and an upgrade remembers the answer. It can install Python 3.11 when the computer
+  has no suitable version, and warns when the drive is too full for the AI models.
+- Uninstalling offers to delete the downloaded models. Videos, projects and settings are kept.
+
 ### Fixed
 - **Generate again reused old clips.** A changed prompt kept the old picture under the new
   narration. Each clip now remembers what it was made from; locked scenes are always kept.
