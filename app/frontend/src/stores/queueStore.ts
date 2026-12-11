@@ -30,6 +30,17 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
   fetchQueue: async () => {
     const items = await api.generation.queue()
     set({ items })
+
+    // Jobs this window did not start by hand (batch, long-form, one resumed at launch)
+    // report progress too. Only the running one: a waiting job has nothing to say yet.
+    for (const i of items) if (i.status === 'running') get().subscribeToProject(i.project_id)
+
+    // A job that ended while nobody was listening left its project looking busy.
+    const { projects, fetchProjects } = useProjectStore.getState()
+    const busy = new Set(items.map((i) => i.project_id))
+    if (projects.some((p) => (p.status === 'running' || p.status === 'queued') && !busy.has(p.id))) {
+      await fetchProjects()
+    }
   },
 
   clearWarnings: (projectId: string) => {
@@ -40,6 +51,11 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
     // A new run starts with a clean slate; a stale warning about the previous one
     // would read as a complaint about this one.
     get().clearWarnings(projectId)
+    set((s) => {
+      const progress = { ...s.progress }
+      delete progress[projectId]
+      return { progress }
+    })
     await api.generation.start(projectId, renderOpts)
     useProjectStore.getState().updateProjectLocally(projectId, { status: 'queued' })
     get().subscribeToProject(projectId)
@@ -95,16 +111,15 @@ export const useQueueStore = create<QueueStore>((set, get) => ({
 
     // 'cancelled' is terminal too. Omitting it left the UI pinned to "running"
     // forever after a cancel, with the socket still open.
+    const store = useProjectStore.getState()
     if (msg.status === 'done' || msg.status === 'error' || msg.status === 'cancelled') {
-      useProjectStore.getState().updateProjectLocally(msg.project_id, {
-        status: msg.status,
-      })
-      if (msg.status === 'done') {
-        useProjectStore.getState().fetchProjects()
-      }
+      store.updateProjectLocally(msg.project_id, { status: msg.status })
+      if (msg.status === 'done') store.fetchProjects()
+      // The scene list was read before the render wrote any scenes.
+      store.fetchScenes(msg.project_id).catch(() => {})
       get().unsubscribeFromProject(msg.project_id)
-    } else {
-      useProjectStore.getState().updateProjectLocally(msg.project_id, { status: 'running' })
+    } else if (store.projects.find((p) => p.id === msg.project_id)?.status !== 'running') {
+      store.updateProjectLocally(msg.project_id, { status: 'running' })
     }
   },
 }))

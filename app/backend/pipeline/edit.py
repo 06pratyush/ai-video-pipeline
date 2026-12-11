@@ -30,7 +30,7 @@ from app.backend.pipeline import otio_export, render_spec as RS, story_edit as E
 from app.backend.pipeline.stages import Hooks, Workspace, _HOOKS
 
 # A skill's post_processing names, as filter fragments rather than whole extra encodes.
-# The strings are the ones ffmpeg_merger applied one pass at a time; folding them into the
+# The strings are the ones the v1 merger applied one pass at a time; folding them into the
 # final graph is the whole point, so they live here as text and not as subprocess calls.
 POST_FILTERS: dict[str, str] = {
     "color_grade_cinematic":

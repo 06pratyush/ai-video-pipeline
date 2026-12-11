@@ -3,7 +3,6 @@ uvicorn[standard]>=0.29.0
 pydantic>=2.0.0
 sqlalchemy>=2.0.0
 requests>=2.31.0
-python-multipart>=0.0.9
 # Tests only: fastapi.testclient.TestClient, used by
 # app/backend/tests/test_data_integrity.py, is built on httpx. It was a
 # silent prerequisite of the test suite until the Tests workflow was added.
@@ -20,6 +19,3 @@ faster-whisper>=1.0.0
 # faster-whisper (CTranslate2) needs cuBLAS and cuDNN 9 on Windows; whisper_client adds their DLL folders:
 #   pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 # Then check with: python scripts/doctor.py
-# Optional — install for voice cloning (large download)
-# TTS>=0.22.0
-# audiocraft>=1.3.0

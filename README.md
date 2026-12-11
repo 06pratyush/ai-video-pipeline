@@ -4,7 +4,7 @@
 
 <br>
 
-<img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.1.0-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.1.0" />
+<img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.3.0-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.3.0" />
 
 # AI Video Studio
 
@@ -264,24 +264,25 @@ film on an RTX 4060 Laptop.
 <td width="50%" valign="top">
 
 ### Windows
-NSIS installer or portable .exe
+Download the installer from [Releases](https://github.com/06pratyush/ai-video-pipeline/releases) and open it. It lets you choose a desktop shortcut, and installs Python for you if you need it.
 ```
-AI-Video-Studio-2.1.0-x64.exe
-AI-Video-Studio-2.1.0-x64-portable.exe
+AI-Video-Studio-2.3.0-x64.exe
+AI-Video-Studio-2.3.0-x64-portable.exe
 ```
+If Windows shows *unknown publisher*, choose **More info**, then **Run anyway**. The app is not code-signed. A portable .exe is there too.
 
 ### Linux
 AppImage (universal) or .deb
 ```
-AI-Video-Studio-2.1.0-x86_64.AppImage
-AI-Video-Studio-2.1.0-amd64.deb
+AI-Video-Studio-2.3.0-x64.AppImage
+AI-Video-Studio-2.3.0-x64.deb
 ```
 
 ### macOS
 DMG for Apple Silicon or Intel
 ```
-AI-Video-Studio-2.1.0-arm64.dmg
-AI-Video-Studio-2.1.0-x64.dmg
+AI-Video-Studio-2.3.0-arm64.dmg
+AI-Video-Studio-2.3.0-x64.dmg
 ```
 
 </td>
@@ -386,10 +387,10 @@ The Render tab exposes four toggles independent of the Skill:
 | **Frame Interpolation** | RIFE 4.9 in ComfyUI (GPU), per clip, 24 → 48 fps | 12–39 s per clip |
 | **Upscaling**           | Real-ESRGAN x2plus in ComfyUI (GPU) | ~7 min per scene |
 
-All four run on the GPU in v2. The CPU paths they replaced — `minterpolate` and `super2xbr` — are
-gone from the render path, and MusicGen is kept only as a fallback behind ACE-Step, because its
-weights are CC-BY-NC and so cannot be monetised. `scripts/doctor.py` proves which device each
-stage actually runs on.
+All four run on the GPU in v2. The CPU paths they replaced — `minterpolate` and `super2xbr` —
+are gone from the render path, and so is MusicGen: ACE-Step replaced it outright rather than
+sitting behind it, because MusicGen's weights are CC-BY-NC and so cannot be monetised.
+`scripts/doctor.py` proves which device each stage actually runs on.
 
 Skills auto-enable some toggles by default (e.g. Social Short turns on subtitles because mobile viewers watch muted).
 
@@ -487,8 +488,8 @@ ai-video-pipeline/
     │   ├── main.py, daemon.py, db.py, version.py
     │   ├── routes/              ← 11 REST endpoints
     │   ├── services/            ← queue, cache, VRAM, registry
-    │   ├── pipeline/            ← Gemma, Kokoro, Wan, Whisper, MusicGen,
-    │   │                           XTTS, RIFE, ESRGAN, FFmpeg
+    │   ├── pipeline/            ← Gemma, Kokoro, FLUX, Wan, Whisper,
+    │   │                           ACE-Step, RIFE, ESRGAN, FFmpeg
     │   └── models/              ← SQLAlchemy ORM
     │
     ├── frontend/                ← Electron + React + Vite
@@ -537,7 +538,7 @@ Ollama crashed or wasn't started. The app tries to start it automatically — op
 ComfyUI starts lazily on first generation. If it fails to start, check that `app/runtime/comfyui/` exists and contains a `main.py`. Re-run the bootstrap if not.
 
 **"CUDA out of memory" mid-generation**  
-v2 ships one video model, so there is nothing smaller to fall back to. The queue checks free VRAM before the stage and warns "Low VRAM (…MB free, need …MB) — generation may fail" rather than downgrading; Wan2.2 TI2V-5B needs about 6 GB free on top of whatever else is resident. The daemon already unloads the Ollama model before the video stage, so what is left is other software: close other GPU apps (Chrome with hardware acceleration uses 1–2 GB), or restart the daemon to clear a leaked ComfyUI context.
+v2 ships one video model, so there is nothing smaller to fall back to when Wan2.2 TI2V-5B will not fit — it needs about 6 GB free on top of whatever else is resident. The keyframe engine is the one stage that does pick by memory: `vram_manager.engine_budget_mb()` reports the card's total and `image_client.resolve_engine()` drops to a smaller engine that fits inside it. The daemon already unloads the Ollama model before the video stage, so what is left is other software: close other GPU apps (Chrome with hardware acceleration uses 1–2 GB), or restart the daemon to clear a leaked ComfyUI context.
 
 **Black bars / wrong aspect ratio in output**  
 The Skill controls aspect ratio. Social Short → 9:16, all others → 16:9 by default. Change the Skill or duplicate one and edit the JSON.
@@ -646,7 +647,7 @@ Good places to start, roughly easiest first:
 | Area | What is wanted |
 |------|----------------|
 | **New Skills** | A JSON preset in `app/skills/` — no Python needed. See [Adding a Skill](CONTRIBUTING.md#adding-a-skill) |
-| **Colour grades** | Extra FFmpeg post-processing presets in `pipeline/ffmpeg_merger.py` |
+| **Colour grades** | Extra FFmpeg post-processing presets in `POST_FILTERS`, `pipeline/edit.py` |
 | **Docs & troubleshooting** | Symptoms you hit that [Troubleshooting](#troubleshooting) does not cover |
 | **Tests** | Automated coverage is a Phase 9 goal; `app/backend/tests/` is the beachhead |
 | **Colour LUTs** | `.cube` support so a look is a file, not a code change — see [Future work](#future-work) |
@@ -739,7 +740,7 @@ but leaves the media on disk — a known shortcoming tracked as GAP-01 in [CONTE
 <details>
 <summary><b>Can I add my own voice or visual style?</b></summary>
 
-Yes. Voices clone from a reference clip through XTTS v2 in the Voices panel. Visual styles are
+Visual style, yes. Voice, choose from eight built-in ones. Visual styles are
 "Skills" — plain JSON files in `app/skills/` bundling voice, pacing, aspect ratio, music mood and the
 FFmpeg post-processing chain. Copy one and edit it; see [Skills](#skills) and
 [Adding a Skill](CONTRIBUTING.md#adding-a-skill).
@@ -771,8 +772,6 @@ Built on the shoulders of these excellent open-source projects:
 - [Gemma](https://ai.google.dev/gemma) · LLM for script work
 - [Kokoro TTS](https://github.com/hexgrad/kokoro) · text-to-speech
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · transcription
-- [MusicGen](https://github.com/facebookresearch/audiocraft) · music (fallback)
-- [XTTS v2](https://github.com/coqui-ai/TTS) · voice cloning
 
 </td>
 <td valign="top" width="50%">
@@ -807,6 +806,6 @@ Built on the shoulders of these excellent open-source projects:
 
 <br><br>
 
-<sub>Released under the MIT License · v2.1.0</sub>
+<sub>Released under the MIT License · v2.3.0</sub>
 
 </div>
