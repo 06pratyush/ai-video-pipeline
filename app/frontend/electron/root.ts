@@ -39,6 +39,8 @@ export function syncEngine(): void {
 const isWin = process.platform === 'win32'
 
 export function venvPython(): string {
+  // A checkout may have its own environment; start.bat looks for one that works.
+  if (process.env.AIVS_PYTHON) return process.env.AIVS_PYTHON
   const venv = join(engineRoot(), 'app', 'runtime', 'python')
   return isWin ? join(venv, 'Scripts', 'python.exe') : join(venv, 'bin', 'python')
 }
@@ -49,6 +51,7 @@ export function venvPython(): string {
  */
 export function needsSetup(): boolean {
   if (!existsSync(venvPython())) return true
+  if (process.env.AIVS_PYTHON) return false  // start.bat has already tried it
   const venv = join(engineRoot(), 'app', 'runtime', 'python')
   if (isWin) return !existsSync(join(venv, 'Lib', 'site-packages', 'fastapi'))
   const lib = join(venv, 'lib')

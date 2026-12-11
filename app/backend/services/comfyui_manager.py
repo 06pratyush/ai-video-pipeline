@@ -3,7 +3,6 @@ import subprocess
 import time
 import sys
 import requests
-import shutil
 from pathlib import Path
 
 # Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
@@ -58,12 +57,13 @@ def start(comfyui_path: str | None = None) -> bool:
             break
 
     log = open(Path(path) / "comfyui.log", "ab")
-    _process = subprocess.Popen(
-        [python, str(main_py), "--listen", "127.0.0.1", "--port", "8188"],
-        cwd=path,
-        stdout=log,
-        stderr=subprocess.STDOUT,
-    )
+    with log:  # ComfyUI keeps its own handle on it
+        _process = subprocess.Popen(
+            [python, str(main_py), "--listen", "127.0.0.1", "--port", "8188"],
+            cwd=path,
+            stdout=log,
+            stderr=subprocess.STDOUT,
+        )
     for _ in range(90):
         time.sleep(2)
         if is_running():
@@ -80,6 +80,21 @@ def stop():
         except subprocess.TimeoutExpired:
             _process.kill()
     _process = None
+
+
+def clean_scratch() -> None:
+    """Delete what a render left inside ComfyUI: its uploads and its own copy of each
+    result, both of which the project already has. Nothing else ever removes them."""
+    root = find_comfyui()
+    if not root:
+        return
+    for pattern in ("input/aivs_*", "output/aivs/**/*"):
+        for f in Path(root).glob(pattern):
+            if f.is_file():
+                try:
+                    f.unlink()
+                except OSError:
+                    pass  # still open somewhere; the next render gets it
 
 
 def status() -> dict:

@@ -39,16 +39,6 @@ if [ $SETUP_NEEDED -eq 1 ] && [ $HAS_NODE -eq 0 ]; then
     python3 "$ROOT/installer/bootstrap.py"
 fi
 
-# ── Start backend daemon ───────────────────────────────────────────────────────
-if [ -f "$VENV_PYTHON" ]; then
-    echo "[DAEMON] Starting backend on http://localhost:7860 ..."
-    "$VENV_PYTHON" -m uvicorn app.backend.main:app \
-        --host 127.0.0.1 --port 7860 &>/dev/null &
-    DAEMON_PID=$!
-    echo "[DAEMON] Backend PID: $DAEMON_PID"
-    sleep 2
-fi
-
 # ── Launch frontend ────────────────────────────────────────────────────────────
 FRONTEND="$ROOT/app/frontend"
 
@@ -63,6 +53,16 @@ if [ -f "$FRONTEND/release/mac/AI Video Studio.app/Contents/MacOS/AI Video Studi
     open "$FRONTEND/release/mac/AI Video Studio.app" &
     echo "[OK] macOS app launched."
     exit 0
+fi
+
+# The packaged app above runs its own engine and stops it on exit. The rest do not.
+if [ -f "$VENV_PYTHON" ]; then
+    echo "[DAEMON] Starting backend on http://localhost:7860 ..."
+    "$VENV_PYTHON" -m uvicorn app.backend.main:app \
+        --host 127.0.0.1 --port 7860 &>/dev/null &
+    DAEMON_PID=$!
+    echo "[DAEMON] Backend PID: $DAEMON_PID"
+    sleep 2
 fi
 
 # Dev: Electron

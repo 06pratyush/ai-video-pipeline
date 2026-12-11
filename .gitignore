@@ -52,3 +52,6 @@ memory/
 
 .orchestrator/logs/
 .orchestrator/tmp/
+
+# The engine's output, written at launch
+/daemon.log

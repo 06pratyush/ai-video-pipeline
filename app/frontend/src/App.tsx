@@ -47,12 +47,17 @@ export default function App() {
   useEffect(() => {
     if (appState !== 'main') return
     const tick = () => {
+      if (document.hidden) return
       api.system.vram().then(setVram).catch(() => {})
       fetchStatus()
     }
     tick()
     const id = setInterval(tick, 15_000)
-    return () => clearInterval(id)
+    document.addEventListener('visibilitychange', tick)
+    return () => {
+      clearInterval(id)
+      document.removeEventListener('visibilitychange', tick)
+    }
   }, [appState, fetchStatus])
 
   // Asked, not waited for. This used to start on the setup screen and wait to be told

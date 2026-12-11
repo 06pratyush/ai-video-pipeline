@@ -167,7 +167,6 @@ export interface SystemStatus {
   hardware: {
     gpu_name: string
     vram_total_gb: number
-    vram_free_mb: number
     vram_tier: string
     cpu_cores: number
     ram_total_gb: number

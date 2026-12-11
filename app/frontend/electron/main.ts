@@ -1,6 +1,6 @@
 import { app, BrowserWindow, dialog, shell, ipcMain } from 'electron'
 import { delimiter, join, resolve } from 'path'
-import { spawn, ChildProcess } from 'child_process'
+import { spawn, spawnSync, ChildProcess } from 'child_process'
 import { closeSync, openSync } from 'fs'
 import { engineRoot, isDev, needsSetup, syncEngine, venvPython } from './root'
 
@@ -113,7 +113,7 @@ ipcMain.handle('setup:start', () => startBootstrap())
 
 // ── Daemon ────────────────────────────────────────────────────────────────────
 function startDaemon() {
-  if (isDev || daemonProcess || needsSetup()) return  // dev: started by start.bat
+  if (isDev || daemonProcess || needsSetup()) return  // dev: started by hand or by start.bat
 
   const root = engineRoot()
   // Kept, because "the engine did not answer" is otherwise impossible to diagnose.
@@ -135,10 +135,23 @@ function startDaemon() {
   child.on('exit', () => { if (daemonProcess === child) daemonProcess = null })
 }
 
+/**
+ * Stop a process and everything it started. On Windows kill() ends the one process, and
+ * the engine's ComfyUI would live on, holding the GPU with nothing left to talk to it.
+ */
+function stopTree(child: ChildProcess | null) {
+  if (!child?.pid || child.exitCode !== null) return
+  if (process.platform === 'win32') {
+    spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
+  } else {
+    child.kill()
+  }
+}
+
 function stopDaemon() {
-  daemonProcess?.kill()
+  stopTree(daemonProcess)
   daemonProcess = null
-  bootstrapProcess?.kill()
+  stopTree(bootstrapProcess)
   bootstrapProcess = null
 }
 

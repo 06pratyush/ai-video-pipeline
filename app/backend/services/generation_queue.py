@@ -19,7 +19,7 @@ from app.backend.models.scene import Scene
 from app.backend.models.queue_item import QueueItem
 from app.backend.models.project_version import next_version_num
 from app.backend.services import (
-    compute_backend, generation_cache, model_registry, paths, project_spec,
+    comfyui_manager, compute_backend, generation_cache, model_registry, paths, project_spec,
     versioning, vram_manager,
 )
 
@@ -197,6 +197,7 @@ def _choice(render_opts: dict, key: str, default) -> bool:
 
 def _run_pipeline(queue_item_id: str, project_id: str):
     db: Session = SessionLocal()
+    render_opts: dict = {}
     try:
         project = db.query(Project).filter_by(id=project_id).first()
         if not project:
@@ -213,7 +214,7 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         # Load render opts from queue item
         item_for_opts = db.query(QueueItem).filter_by(id=queue_item_id).first()
         raw_opts = item_for_opts.render_opts if item_for_opts else None
-        render_opts: dict = json.loads(raw_opts) if raw_opts else {}
+        render_opts = json.loads(raw_opts) if raw_opts else {}
 
         project.status = "running"
         db.commit()
@@ -501,6 +502,8 @@ def _run_pipeline(queue_item_id: str, project_id: str):
         print(f"[QUEUE] Pipeline failed for {project_id}: {e}")
     finally:
         db.close()
+        if render_opts.get("compute", "local") == "local":
+            comfyui_manager.clean_scratch()
 
 
 def _unfinished_narration(plan_file: Path, inputs: dict) -> str | None:
