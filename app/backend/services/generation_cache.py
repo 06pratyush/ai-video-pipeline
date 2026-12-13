@@ -1,10 +1,13 @@
 """
 Scene-level generation cache.
-Cache key = sha256(prompt + seed + model_id + resolution).
-On a cache hit the existing video file is reused — no GPU work needed.
+Keyed on the fingerprint stages.ensure_clips records beside every clip it makes, which is
+everything that decides what the clip looks like.
+
+An entry names a clip inside the project that made it, and that project may since have
+rendered over it. So an entry counts only while the record beside the file still matches.
 """
 import hashlib
-import shutil
+import json
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
@@ -13,32 +16,30 @@ from app.backend.db import SessionLocal
 from app.backend.models.cache_entry import CacheEntry
 
 
-def _make_key(prompt: str, seed: Optional[int], model_id: str, resolution: str) -> str:
-    raw = f"{prompt}|{seed or 0}|{model_id}|{resolution}"
-    return hashlib.sha256(raw.encode()).hexdigest()
+def _make_key(fingerprint: dict) -> str:
+    return hashlib.sha256(json.dumps(fingerprint, sort_keys=True).encode()).hexdigest()
 
 
-def get(
-    prompt: str,
-    seed: Optional[int],
-    model_id: str,
-    resolution: str,
-) -> Optional[str]:
-    """
-    Return the cached video path if it exists and the file is still on disk.
-    Updates hit_count and last_hit on a cache hit. Returns None on miss.
-    """
-    key = _make_key(prompt, seed, model_id, resolution)
+def _record(video_path: str | Path) -> Optional[dict]:
+    try:
+        return json.loads(Path(video_path).with_suffix(".json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def get(fingerprint: dict) -> Optional[Path]:
+    """A clip already made from exactly these inputs, or None."""
+    key = _make_key(fingerprint)
     db = SessionLocal()
     try:
         entry = db.query(CacheEntry).filter_by(cache_key=key).first()
-        if entry and Path(entry.video_path).exists():
+        if entry and Path(entry.video_path).exists() and _record(entry.video_path) == fingerprint:
             entry.hit_count += 1
             entry.last_hit = datetime.utcnow()
             db.commit()
-            return entry.video_path
+            return Path(entry.video_path)
         if entry:
-            # Stale entry — file was deleted
+            # The file is gone, or is no longer that clip
             db.delete(entry)
             db.commit()
         return None
@@ -46,15 +47,12 @@ def get(
         db.close()
 
 
-def put(
-    prompt: str,
-    seed: Optional[int],
-    model_id: str,
-    resolution: str,
-    video_path: str,
-) -> None:
-    """Store a generated clip in the cache."""
-    key = _make_key(prompt, seed, model_id, resolution)
+def put(video_path: str | Path) -> None:
+    """Remember a finished clip, by the record beside it."""
+    fingerprint = _record(video_path)
+    if fingerprint is None:
+        return
+    key, video_path = _make_key(fingerprint), str(video_path)
     db = SessionLocal()
     try:
         existing = db.query(CacheEntry).filter_by(cache_key=key).first()
@@ -66,13 +64,6 @@ def put(
         db.commit()
     finally:
         db.close()
-
-
-def copy_cached(cached_path: str, dest_path: str) -> str:
-    """Copy a cached clip to the project's scenes directory. Returns dest_path."""
-    Path(dest_path).parent.mkdir(parents=True, exist_ok=True)
-    shutil.copy2(cached_path, dest_path)
-    return dest_path
 
 
 def stats() -> dict:

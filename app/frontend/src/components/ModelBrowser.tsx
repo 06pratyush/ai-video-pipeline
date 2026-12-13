@@ -21,6 +21,7 @@ export default function ModelBrowser({ onClose }: { onClose: () => void }) {
   const [tab, setTab]           = useState<'installed' | 'available'>('installed')
 
   useEffect(() => {
+    fetchAll()  // the list read at launch may predate Ollama, which starts after the window
     api.models.catalog().then((c) => setCatalog(c.models)).catch(() => {})
     api.system.vram().then(setVram).catch(() => {})
     api.system.cacheStats().then(setCacheStats).catch(() => {})
@@ -42,12 +43,6 @@ export default function ModelBrowser({ onClose }: { onClose: () => void }) {
     const stats = await api.system.cacheStats()
     setCacheStats(stats)
   }
-
-  const installedIds = new Set(models.map((m) => {
-    // Map registry id like "ollama:gemma3:4b" back to catalog id
-    if (m.source === 'ollama') return 'gemma3-4b'  // rough match
-    return m.id.replace('comfyui:', '').replace('kokoro:', '')
-  }))
 
   const grouped = models.reduce<Record<string, ModelInfo[]>>((acc, m) => {
     const t = m.type

@@ -9,6 +9,8 @@ export default defineConfig({
     electron([
       {
         entry: 'electron/main.ts',
+        // Build only. `npm run dev` opens the app itself, and a plain Vite server should not.
+        onstart() {},
         vite: {
           build: {
             outDir: 'dist-electron',

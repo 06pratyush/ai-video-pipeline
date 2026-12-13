@@ -59,18 +59,11 @@ jobs:
       # kokoro, faster-whisper, soundfile and huggingface-hub, none of which
       # the suites import, and would add gigabytes to every run. This is the
       # smallest set that imports the code under test.
-      #
-      # python-multipart is not optional, although no test mentions it:
-      # routes/voices.py declares `UploadFile = File(...)`, and FastAPI calls
-      # ensure_multipart_is_installed() at route-registration time, so without
-      # it `import app.backend.main` raises RuntimeError before a single test
-      # runs — and test_data_integrity.py imports that module via TestClient.
-      # It is already declared in app/backend/requirements.txt.
       - name: Install Python dependencies
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          pip install requests sqlalchemy fastapi pydantic httpx python-multipart
+          pip install requests sqlalchemy fastapi pydantic httpx
 
       # One step per file, so a red run names the suite that broke.
       - name: Workflow, client, timing, caption and safety suite

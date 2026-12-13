@@ -12,7 +12,7 @@ v2 draws a keyframe first, so the two jobs want different words. See :func:`clip
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from typing import Mapping, Sequence
 
 from app.backend.pipeline.comfy_client import COMFYUI_URL
@@ -39,8 +39,9 @@ MIN_SPEED, MAX_SPEED = 0.5, 2.0  # outside this Kokoro either slurs or gabbles
 # The voices a story may name. Duplicated from pipeline/kokoro_tts.py on purpose: a
 # mistyped voice is then refused as the story loads, rather than after the voice stage has
 # loaded a model. Importing the real list would pull numpy and soundfile into a module
-# every route imports; the copy is pinned by test_the_specs_voice_list_matches_kokoros,
-# which fails if either side gains or loses a voice.
+# every route imports; the copy is pinned against the list the app offers by
+# test_the_specs_voice_list_matches_the_one_the_app_offers, which fails if either side
+# gains or loses a voice.
 VOICES = ("af_heart", "af_bella", "af_sarah", "af_nicole",
           "am_adam", "am_michael", "bf_emma", "bm_george")
 
@@ -151,9 +152,6 @@ class RenderSpec:
             if sc.index == index:
                 return sc
         raise KeyError(f"no scene {index}")
-
-    def with_backend(self, backend: BackendSpec) -> "RenderSpec":
-        return replace(self, backend=backend)
 
 
 # --------------------------------------------------------------------------- sizes

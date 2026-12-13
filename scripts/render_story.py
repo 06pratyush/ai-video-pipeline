@@ -20,7 +20,6 @@ the desktop app runs exactly the same code; this file is the command line around
 """
 import argparse
 import json
-import shutil
 import sys
 import time
 from dataclasses import replace
@@ -33,7 +32,6 @@ from app.backend.pipeline import edit as EDIT  # noqa: E402
 from app.backend.pipeline import ffmpeg_tools as FT  # noqa: E402
 from app.backend.pipeline import render_spec as RS  # noqa: E402
 from app.backend.pipeline import stages as ST  # noqa: E402
-from app.backend.pipeline import story_edit as E  # noqa: E402
 
 # Kept as module names because other code and the tests import them from here.
 SIZES, FINAL = RS.SIZES, RS.FINAL

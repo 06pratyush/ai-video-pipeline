@@ -187,7 +187,7 @@ Auto-versioning per render.
 <td width="33%" valign="top">
 
 ### Pro Quality Layer
-Whisper subtitles · MusicGen score  
+Whisper subtitles · ACE-Step score  
 30fps interpolation · 2× upscaling  
 Cinematic color grading
 
@@ -251,23 +251,24 @@ Write a script. Pick a Skill. Hit Generate. Five to fifteen minutes later you ha
 <td width="50%" valign="top">
 
 ### Windows
-NSIS installer or portable .exe
+Download the installer from [Releases](https://github.com/06pratyush/ai-video-pipeline/releases) and open it. It lets you choose a desktop shortcut, and installs Python for you if you need it.
 ```
-AI-Video-Studio-2.0.0-x64.exe
+AI-Video-Studio-2.3.0-x64.exe
 ```
+If Windows shows *unknown publisher*, choose **More info**, then **Run anyway**. The app is not code-signed. A portable .exe is there too.
 
 ### Linux
 AppImage (universal) or .deb
 ```
-AI-Video-Studio-2.0.0-x64.AppImage
-AI-Video-Studio-2.0.0-x64.deb
+AI-Video-Studio-2.3.0-x86_64.AppImage
+AI-Video-Studio-2.3.0-amd64.deb
 ```
 
 ### macOS
 DMG for Apple Silicon or Intel
 ```
-AI-Video-Studio-2.0.0-arm64.dmg
-AI-Video-Studio-2.0.0-x64.dmg
+AI-Video-Studio-2.3.0-arm64.dmg
+AI-Video-Studio-2.3.0-x64.dmg
 ```
 
 </td>
@@ -366,8 +367,8 @@ The Render tab exposes four toggles independent of the Skill:
 | Toggle | Backend Module | Cost |
 |--------|----------------|------|
 | **Subtitles**          | faster-whisper transcription → FFmpeg subtitle burn | ~10s per minute of audio |
-| **Background Music**   | MusicGen mood-matched composition + auto-ducking mix | ~30s per scene |
-| **Frame Interpolation** | FFmpeg minterpolate (RIFE-compatible swap-in) | +30% render time |
+| **Background Music**   | ACE-Step mood-matched composition + auto-ducking mix | one track per film |
+| **Frame Interpolation** | RIFE 4.9 in ComfyUI | +30% render time |
 | **Upscaling**          | FFmpeg super2xbr+lanczos (Real-ESRGAN swap-in) | +20% render time |
 
 Skills auto-enable some toggles by default (e.g. Social Short turns on subtitles because mobile viewers watch muted).
@@ -466,8 +467,8 @@ ai-video-pipeline/
     │   ├── main.py, daemon.py, db.py, version.py
     │   ├── routes/              ← 11 REST endpoints
     │   ├── services/            ← queue, cache, VRAM, registry
-    │   ├── pipeline/            ← Gemma, Kokoro, Wan, Whisper, MusicGen,
-    │   │                           XTTS, RIFE, ESRGAN, FFmpeg
+    │   ├── pipeline/            ← Gemma, Kokoro, FLUX, Wan, Whisper,
+    │   │                           ACE-Step, RIFE, ESRGAN, FFmpeg
     │   └── models/              ← SQLAlchemy ORM
     │
     ├── frontend/                ← Electron + React + Vite
@@ -516,7 +517,7 @@ Ollama crashed or wasn't started. The app tries to start it automatically — op
 ComfyUI starts lazily on first generation. If it fails to start, check that `app/runtime/comfyui/` exists and contains a `main.py`. Re-run the bootstrap if not.
 
 **"CUDA out of memory" mid-generation**  
-The VRAM manager should have downgraded to a smaller model — check the queue progress message for "Used wan2.1-1.3b instead of wan2.1-14b". If still failing, close other GPU apps (Chrome with hardware accel uses 1–2 GB), or restart the daemon.
+Close other GPU apps (Chrome with hardware accel uses 1–2 GB), or restart the daemon.
 
 **Black bars / wrong aspect ratio in output**  
 The Skill controls aspect ratio. Social Short → 9:16, all others → 16:9 by default. Change the Skill or duplicate one and edit the JSON.
@@ -540,7 +541,7 @@ Good places to start, roughly easiest first:
 | Area | What is wanted |
 |------|----------------|
 | **New Skills** | A JSON preset in `app/skills/` — no Python needed. See [Adding a Skill](CONTRIBUTING.md#adding-a-skill) |
-| **Colour grades** | Extra FFmpeg post-processing presets in `pipeline/ffmpeg_merger.py` |
+| **Colour grades** | Extra FFmpeg post-processing presets in `POST_FILTERS`, `pipeline/edit.py` |
 | **Docs & troubleshooting** | Symptoms you hit that [Troubleshooting](#troubleshooting) does not cover |
 | **Tests** | Automated coverage is a Phase 9 goal; `app/backend/tests/` is the beachhead |
 | **Real-ESRGAN / RIFE nodes** | Native ComfyUI node integrations to replace the FFmpeg fallbacks |
@@ -624,7 +625,7 @@ but leaves the media on disk — a known shortcoming tracked as GAP-01 in [CONTE
 <details>
 <summary><b>Can I add my own voice or visual style?</b></summary>
 
-Yes. Voices clone from a reference clip through XTTS v2 in the Voices panel. Visual styles are
+Visual style, yes. Voice, choose from eight built-in ones. Visual styles are
 "Skills" — plain JSON files in `app/skills/` bundling voice, pacing, aspect ratio, music mood and the
 FFmpeg post-processing chain. Copy one and edit it; see [Skills](#skills) and
 [Adding a Skill](CONTRIBUTING.md#adding-a-skill).
@@ -656,8 +657,6 @@ Built on the shoulders of these excellent open-source projects:
 - [Gemma](https://ai.google.dev/gemma) · LLM for script work
 - [Kokoro TTS](https://github.com/hexgrad/kokoro) · text-to-speech
 - [faster-whisper](https://github.com/SYSTRAN/faster-whisper) · transcription
-- [MusicGen](https://github.com/facebookresearch/audiocraft) · music (fallback)
-- [XTTS v2](https://github.com/coqui-ai/TTS) · voice cloning
 
 </td>
 <td valign="top" width="50%">

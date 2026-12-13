@@ -7,6 +7,7 @@ from pydantic import BaseModel
 from typing import Optional
 
 from app.backend.db import get_db
+from app.backend.services.paths import project_dir
 from app.backend.models.project import Project
 from app.backend.models.template import Template
 
@@ -166,8 +167,7 @@ def apply_template(template_id: str, data: TemplateApply, db: Session = Depends(
     db.commit()
     db.refresh(project)
 
-    from pathlib import Path
-    Path(f"app/projects/{project.id}").mkdir(parents=True, exist_ok=True)
+    project_dir(project.id)
 
     return {
         "project": {

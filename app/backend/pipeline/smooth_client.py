@@ -2,8 +2,7 @@
 
 Wan2.2 renders at 24 fps and 480p. RIFE doubles that to 48 fps (new in-between frames,
 not repeated ones), and Real-ESRGAN x2 sharpens to 960x1664 before the edit scales to
-1080x1920. Both run on CUDA inside ComfyUI. If ComfyUI is not reachable the old CPU path
-(FFmpeg minterpolate + lanczos, ``rife_client`` / ``esrgan_client``) is used instead.
+1080x1920. Both run on CUDA inside ComfyUI.
 """
 from __future__ import annotations
 
@@ -40,12 +39,3 @@ class SmoothClient:
         name = self.comfy.upload(src)
         wf = build_workflow(self.template, name, multiplier, src_fps * multiplier, upscale)
         return self.comfy.run(wf, dest, VIDEO_EXT, timeout_s)
-
-
-def smooth_or_fallback(src: str, dest: str, src_fps: float = 24.0, upscale: bool = True) -> str:
-    """GPU path if ComfyUI is up, otherwise the CPU FFmpeg path. Returns the output path."""
-    client = SmoothClient()
-    if client.comfy.is_up():
-        return str(client.smooth(src, dest, src_fps, upscale=upscale))
-    from app.backend.pipeline.rife_client import interpolate_to_fps
-    return interpolate_to_fps(src, dest, int(src_fps * 2))

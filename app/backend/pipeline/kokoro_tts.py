@@ -1,4 +1,4 @@
-"""Kokoro TTS pipeline wrapper — adapted from root kokoro_tts.py."""
+"""Kokoro TTS: one narration line in, one WAV out."""
 import numpy as np
 import soundfile as sf
 from pathlib import Path
@@ -18,15 +18,7 @@ def _device() -> str:
         return "cpu"
 
 
-VOICES = [
-    "af_heart", "af_bella", "af_sarah", "af_nicole",
-    "am_adam", "am_michael", "bf_emma", "bm_george",
-]
-
-
 class KokoroTTSClient:
-    _instance = None  # module-level singleton to avoid reloading the model
-
     def __init__(self, voice: str = "af_sarah", speed: float = 1.0, lang: str = "a"):
         if KPipeline is None:
             raise ImportError("Kokoro not installed. Run: pip install kokoro>=0.9.4")
@@ -47,8 +39,3 @@ class KokoroTTSClient:
         sf.write(output_path, full_audio, self.sample_rate)
         duration = len(full_audio) / self.sample_rate
         return output_path, duration
-
-    @staticmethod
-    def get_audio_duration(filepath: str) -> float:
-        data, sr = sf.read(filepath)
-        return len(data) / sr

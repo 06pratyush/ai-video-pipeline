@@ -1,12 +1,16 @@
-"""Gemma/Ollama interface — refactored from orchestrator.py call_gemma()."""
+"""Gemma through Ollama: refines the narration and writes the scene prompts."""
 import json
 import requests
 from typing import Optional
 
+# Not "localhost": Windows tries ::1 first and waits 2 s for a refusal before 127.0.0.1.
 OLLAMA_URL = "http://127.0.0.1:11434"
 
 FALLBACK_STYLE = ("cinematic film still, soft natural lighting, slow camera movement, "
                   "rich detail, high quality animation")
+
+# Where a skill's prompt_template wants the narration.
+PLACEHOLDER = "{narration_chunk}"
 
 
 def fit_to_scenes(prompts: list[str], narration: str, num_scenes: int,
@@ -42,7 +46,9 @@ def narration_prompts(narration: str, num_scenes: int, style: Optional[str] = No
     out, last = [], sentences[0]
     for g in groups:
         last = " ".join(g) if g else last  # fewer sentences than scenes: reuse the previous one
-        out.append(f"{last.rstrip('.!?')}, {style or FALLBACK_STYLE}")
+        line, look = last.rstrip(".!?"), style or FALLBACK_STYLE
+        # A skill's template says where the line goes; a plain style simply follows it.
+        out.append(look.replace(PLACEHOLDER, line) if PLACEHOLDER in look else f"{line}, {look}")
     return out
 
 
@@ -126,19 +132,3 @@ class GemmaClient:
             return fit_to_scenes(prompts, narration, num_scenes, skill_template)
         except (json.JSONDecodeError, ValueError):
             return narration_prompts(narration, num_scenes, skill_template)
-
-    def list_models(self) -> list[dict]:
-        """Return all models installed in Ollama."""
-        try:
-            resp = requests.get(f"{self.base_url}/api/tags", timeout=10)
-            resp.raise_for_status()
-            return resp.json().get("models", [])
-        except Exception:
-            return []
-
-    def health_check(self) -> bool:
-        try:
-            resp = requests.get(f"{self.base_url}/api/tags", timeout=5)
-            return resp.status_code == 200
-        except Exception:
-            return False

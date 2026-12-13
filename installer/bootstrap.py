@@ -54,10 +54,27 @@ def get_venv_python() -> Path:
     return VENV_DIR / "bin" / "python"
 
 
-def get_venv_pip() -> Path:
-    if platform.system() == "Windows":
-        return VENV_DIR / "Scripts" / "pip.exe"
-    return VENV_DIR / "bin" / "pip"
+# Kokoro (speech) installs on these and no others. Newest is not best: the first Python on
+# PATH is often one that PyTorch or Kokoro does not support yet.
+SUPPORTED = [(3, 11), (3, 12), (3, 10)]
+
+
+def python_version(cmd: list) -> tuple | None:
+    try:
+        out = subprocess.run([*cmd, "-c", "import sys; print(*sys.version_info[:2])"],
+                             capture_output=True, text=True, timeout=20)
+        return tuple(map(int, out.stdout.split())) if out.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return None
+
+
+def find_python() -> list | None:
+    """A command that runs a Python the engine supports, or None."""
+    for major, minor in SUPPORTED:
+        for cmd in (["py", f"-{major}.{minor}"], [f"python{major}.{minor}"], [sys.executable]):
+            if python_version(cmd) == (major, minor):
+                return cmd
+    return None
 
 
 # ── Step 1: Python version check ──────────────────────────────────────────────
@@ -78,13 +95,22 @@ def check_python() -> bool:
 def create_venv() -> bool:
     venv_python = get_venv_python()
     if venv_python.exists():
-        emit("venv", "skip", "Virtual environment already exists")
-        return True
+        if python_version([str(venv_python)]) in SUPPORTED:
+            emit("venv", "skip", "Virtual environment already exists")
+            return True
+        emit("venv", "running", "Rebuilding the Python environment...",
+             "It was made with a Python the speech engine cannot use")
+
+    base = find_python()
+    if base is None:
+        emit("venv", "error", "Python 3.11 is needed",
+             "Install it from https://python.org/downloads, then try again. Newer versions can stay.")
+        return False
 
     emit("venv", "running", "Creating isolated Python environment...",
          f"Location: {VENV_DIR}")
     VENV_DIR.mkdir(parents=True, exist_ok=True)
-    ok = run_cmd([sys.executable, "-m", "venv", str(VENV_DIR)], "venv")
+    ok = run_cmd([*base, "-m", "venv", "--clear", str(VENV_DIR)], "venv")
     if not ok:
         emit("venv", "error", "Failed to create virtual environment")
         return False
@@ -122,18 +148,16 @@ def install_pytorch(gpu_info: dict) -> bool:
 
     if gpu_info["has_gpu"]:
         emit("pytorch", "running",
-             f"Installing PyTorch with CUDA 12.1 for {gpu_info['name']}...",
+             f"Installing PyTorch with CUDA 12.8 for {gpu_info['name']}...",
              "This may take 5-10 minutes on first run")
         cmd = [
             str(python), "-m", "pip", "install", "--quiet",
-            "torch", "torchvision", "torchaudio",
-            "--index-url", "https://download.pytorch.org/whl/cu121",
+            "torch", "--index-url", "https://download.pytorch.org/whl/cu128",
         ]
     else:
         emit("pytorch", "running", "No NVIDIA GPU detected — installing CPU PyTorch...",
              "Video generation will be slow without a GPU")
-        cmd = [str(python), "-m", "pip", "install", "--quiet",
-               "torch", "torchvision", "torchaudio"]
+        cmd = [str(python), "-m", "pip", "install", "--quiet", "torch"]
 
     ok = run_cmd(cmd, "pytorch")
     if not ok:
@@ -442,72 +466,18 @@ def ensure_comfyui(gpu_info: dict) -> bool:
     return ensure_comfy_nodes()
 
 
-# ── Step 9: Download Wan2.1 model ─────────────────────────────────────────────
-def ensure_wan_model(gpu_info: dict) -> bool:
-    vram_mb = gpu_info.get("vram_mb", 0)
-
-    # Where ComfyUI expects models
-    comfyui_base = None
-    for c in [ROOT / "app" / "runtime" / "comfyui", Path.home() / "ComfyUI", ROOT / "ComfyUI"]:
-        if (c / "main.py").exists():
-            comfyui_base = c
-            break
-
-    if comfyui_base is None:
-        emit("wan_model", "skip", "ComfyUI not found — skipping model download")
-        return True
-
-    models_dir = comfyui_base / "models" / "unet"
-    models_dir.mkdir(parents=True, exist_ok=True)
-
-    # Check if any wan model already exists
-    existing = list(models_dir.glob("*wan*")) + list(models_dir.glob("*Wan*"))
-    if existing:
-        emit("wan_model", "skip", f"Wan model already present: {existing[0].name}")
-        return True
-
-    # Choose variant based on VRAM
-    if vram_mb >= 16000:
-        model_id = "Wan-AI/Wan2.1-T2V-14B"
-        filename = "wan2.1-t2v-14b.safetensors"
-        size_hint = "~28 GB"
+# ── Step 9: Download the models ───────────────────────────────────────────────
+def ensure_models() -> bool:
+    """The models the app renders with, resumably and checked (scripts/setup_models.py)."""
+    script = ROOT / "scripts" / "setup_models.py"
+    emit("models", "running", "Downloading the video, image and music models (~27 GB)...",
+         "An interrupted download resumes where it stopped")
+    if run_cmd([str(get_venv_python()), "-u", str(script)], "models"):
+        emit("models", "done", "Models ready ✓")
     else:
-        model_id = "Wan-AI/Wan2.1-T2V-1.3B"
-        filename = "wan2.1-t2v-1.3b.safetensors"
-        size_hint = "~2.8 GB"
-
-    emit("wan_model", "running",
-         f"Downloading {filename} ({size_hint})...",
-         f"Model: {model_id}")
-
-    python = get_venv_python()
-    script = f"""
-from huggingface_hub import hf_hub_download
-import shutil, os
-path = hf_hub_download(
-    repo_id="{model_id}",
-    filename="{filename}",
-    cache_dir=None,
-)
-import shutil
-shutil.copy(path, r"{models_dir / filename}")
-print("DONE:" + r"{models_dir / filename}")
-"""
-    try:
-        result = subprocess.run(
-            [str(python), "-c", script],
-            capture_output=True, text=True, timeout=3600,
-        )
-        if "DONE:" in result.stdout:
-            emit("wan_model", "done", f"{filename} downloaded ✓")
-            return True
-        emit("wan_model", "error",
-             "Model download failed — you can download it manually",
-             f"huggingface.co/{model_id}")
-    except subprocess.TimeoutExpired:
-        emit("wan_model", "error", "Download timed out",
-             "Run setup again or download manually")
-    return True  # non-fatal — ComfyUI can still work without it
+        emit("models", "error", "Model download failed",
+             f"Run manually: {get_venv_python()} {script}")
+    return True  # non-fatal — it can be run again later
 
 
 # ── Step 10: Frontend npm install ─────────────────────────────────────────────
@@ -561,7 +531,7 @@ def main():
         (check_ollama,                   72),
         (lambda: ensure_llm(gpu_info),   80),
         (lambda: ensure_comfyui(gpu_info), 88),
-        (lambda: ensure_wan_model(gpu_info), 97),
+        (ensure_models,                  97),
         (install_frontend,              100),
     ]
 

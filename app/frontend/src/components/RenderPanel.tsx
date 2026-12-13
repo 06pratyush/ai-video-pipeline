@@ -4,6 +4,7 @@ import { useQueueStore } from '@/stores/queueStore'
 import { useModelStore } from '@/stores/modelStore'
 import { api, ComputeBackend, RenderOpts } from '@/api/backend'
 import Icon, { IconName } from './Icon'
+import { skillQuality } from './QualityChips'
 import { stageLabel } from './ProjectHeader'
 import { alertDialog, confirmDialog, promptDialog } from './dialogs'
 
@@ -16,8 +17,7 @@ export default function RenderPanel() {
 
   // Quality settings — defaults pulled from skill, overridable
   const [opts, setOpts] = useState<RenderOpts>(() => ({
-    subtitles:    activeSkill?.subtitles    ?? false,
-    music:        !!(activeSkill?.music_mood),
+    ...skillQuality(activeSkill ?? undefined),
     interpolation: false,
     upscaling:    false,
     consistency:  null,
@@ -115,7 +115,7 @@ export default function RenderPanel() {
               </button>
               {isDone && project.final_path && (
                 <>
-                  <a href={`http://localhost:7860/projects/${project.id}/download`} className="btn-secondary !h-11" download>
+                  <a href={api.projects.downloadUrl(project.id)} className="btn-secondary !h-11" download>
                     <Icon name="download" />Download MP4
                   </a>
                   {window.electronAPI && (

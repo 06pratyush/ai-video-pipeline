@@ -94,45 +94,6 @@
       "license": "mit / bsd-3-clause"
     },
     {
-      "id": "wan2.1-1.3b",
-      "name": "Wan2.1 1.3B",
-      "type": "video",
-      "vram_required_mb": 8192,
-      "size_gb": 2.8,
-      "quality_tier": "balanced",
-      "description": "Primary video model â€” balanced quality and speed. Recommended for 8GB VRAM.",
-      "compatible_skills": ["documentary", "explainer", "product", "cinematic", "short", "tutorial", "news"],
-      "install_method": "huggingface",
-      "hf_repo": "Wan-AI/Wan2.1-T2V-1.3B",
-      "install_path": "app/runtime/comfyui/models/diffusion_models"
-    },
-    {
-      "id": "wan2.1-14b",
-      "name": "Wan2.1 14B",
-      "type": "video",
-      "vram_required_mb": 16384,
-      "size_gb": 28.0,
-      "quality_tier": "premium",
-      "description": "Premium video model â€” best quality. Requires 16GB+ VRAM.",
-      "compatible_skills": ["documentary", "cinematic", "product"],
-      "install_method": "huggingface",
-      "hf_repo": "Wan-AI/Wan2.1-T2V-14B",
-      "install_path": "app/runtime/comfyui/models/diffusion_models"
-    },
-    {
-      "id": "ltx-video",
-      "name": "LTX-Video",
-      "type": "video",
-      "vram_required_mb": 8192,
-      "size_gb": 5.1,
-      "quality_tier": "fast",
-      "description": "Fast mode â€” 4Ã— faster than Wan2.1, great for iteration and quick previews.",
-      "compatible_skills": ["short", "explainer"],
-      "install_method": "huggingface",
-      "hf_repo": "Lightricks/LTX-Video",
-      "install_path": "app/runtime/comfyui/models/diffusion_models"
-    },
-    {
       "id": "gemma3-4b",
       "name": "Gemma 3 4B",
       "type": "llm",
@@ -167,18 +128,6 @@
       "compatible_skills": ["explainer", "tutorial", "short", "news"],
       "install_method": "pip",
       "pip_package": "faster-whisper"
-    },
-    {
-      "id": "musicgen-small",
-      "name": "MusicGen Small",
-      "type": "music",
-      "vram_required_mb": 2048,
-      "size_gb": 1.5,
-      "quality_tier": "balanced",
-      "description": "AI background music matching skill mood. Requires audiocraft library.",
-      "compatible_skills": ["documentary", "cinematic", "short", "explainer"],
-      "install_method": "pip",
-      "pip_package": "audiocraft"
     }
   ]
 }
