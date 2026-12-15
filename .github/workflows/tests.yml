@@ -56,14 +56,20 @@ jobs:
           ffmpeg -version | head -1
 
       # Deliberately not `-r app/backend/requirements.txt`: that pulls torch,
-      # kokoro, faster-whisper, soundfile and huggingface-hub, none of which
-      # the suites import, and would add gigabytes to every run. This is the
-      # smallest set that imports the code under test.
+      # kokoro, faster-whisper and huggingface-hub, none of which the suites
+      # import, and would add gigabytes to every run. This is the smallest set
+      # that imports the code under test.
+      #
+      # numpy and soundfile joined with the dialogue stories: a silent beat is
+      # a real zero-filled WAV (render_story._silence_wav), and the two tests
+      # that check it write and read one, as does the stage_voice test's stub
+      # TTS. Both are small binary wheels (soundfile bundles libsndfile), so
+      # they cost seconds, not the gigabytes the model stack would.
       - name: Install Python dependencies
         run: |
           set -euo pipefail
           python -m pip install --upgrade pip
-          pip install requests sqlalchemy fastapi pydantic httpx
+          pip install requests sqlalchemy fastapi pydantic httpx numpy soundfile
 
       # One step per file, so a red run names the suite that broke.
       - name: Workflow, client, timing, caption and safety suite

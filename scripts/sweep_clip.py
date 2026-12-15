@@ -575,7 +575,10 @@ def main() -> None:
         log(f"  keyframe: {keyframe}")
 
     from app.backend.pipeline.wan_client import WanVideoClient, frames_for_seconds
-    width, height = RS.video_size(spec.aspect_ratio)
+    # The sweep must render at the size the film will, or it measures the wrong thing.
+    width, height = RS.clip_render_size(spec)
+    if spec.clip_size:
+        log(f"  rendering at {width}x{height} by the story's clip_size")
     wan = None
 
     runs: dict[str, list[dict]] = {}
