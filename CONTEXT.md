@@ -661,3 +661,14 @@
 - **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
 
 ---
+- **Timestamp:** 2026-12-21T14:38:01Z
+- **Trigger Event:** User request: bring the local checkout and its documentation level with the 2.3.0 release.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `CHANGELOG.md`
+- **Intent:** Give the released 2.3.0 changes their own changelog section.
+- **Bugs Discovered:** v2.3.0 shipped on 2026-12-11 with all of its changes still listed under "Unreleased".
+- **Fixes Applied:** Those entries now sit under `[2.3.0] — 2026-12-11`, with an empty "Unreleased" above. Merged main into this branch.
+- **Verification:** The changelog on main was identical to the one at tag v2.3.0, so nothing later was filed under the release. Test suites 31, 50 and 38 passed after the merge.
+- **Context Modifications:** None.
+
+---
