@@ -675,3 +675,27 @@
 - **Context Modifications:** Fourth merge into `main` with these PRs open, and the third time all of them re-conflicted at once. Every PR must add lines to `CONTEXT.md` to pass the gate, so every PR writes to the same end-of-file region and each merge re-conflicts the rest -- the cost of the append-only log is serialized merges.
 
 ---
+
+- **Timestamp:** 2026-12-21T04:17:25Z
+- **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** repository root, `installer/`, `.gitignore`, `README.md`
+- **Intent:** Remove only files that nothing uses. Every tracked file was checked for references first.
+- **Bugs Discovered:** None. `installer/system_check.py` said the launchers ran it, but neither did.
+- **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
+- **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
+- **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
+
+- **Timestamp:** 2026-12-21T04:32:10Z
+- **Trigger Event:** Auto-fix reported PR #12 conflicting with `main` for the third time, after PR #22 (`chore/remove-junk`) merged and moved `main` to `590f6c4`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Take main's new entry without dropping this branch's, and re-check this branch's two documents against both what #22 deleted and the code as it now stands.
+- **Bugs Discovered:** None. Neither `llms.txt` nor `site/index.html` mentions anything #22 removed -- the `.orchestrator/` scripts, `.claude/launch.json`, `installer/system_check.py` or the two `ai_intro.txt` files. The only MusicGen references left are historical prose about it having been dropped, which is accurate.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 2026-12-11T20:26:40Z before 2026-12-21T04:17:25Z. Done in a worktree detached at the PR head: the shared checkout is on `docs/sync-with-2-3-0` with an unpushed commit that is not this session's, so no local branch was created or moved and nothing there was touched.
+- **Verification:** 0 markers. 47 distinct entries in timestamp order, nothing lost from either side, nothing invented, the lone duplicate timestamp pre-existing. `CONTEXT.md` is the only file differing from both parents. The claims this branch makes were re-checked against `main` at `590f6c4` rather than assumed to have held: `version.py`, the `Current version` line and the JSON-LD `softwareVersion` all read 2.3.0, and the "10 REST routes" claim matches the 10 routers `main.py` mounts. No test suite run: this PR touches no code.
+- **Context Modifications:** The separator between the two entries exists in neither parent -- the conflict consumed it -- so it was written fresh in this file's original form, a `---` rule followed by a blank line. Neither side's entry text was altered.
+
+---
