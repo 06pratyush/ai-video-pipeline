@@ -360,6 +360,54 @@ def test_a_double_click_queues_one_render():
     assert not FAIL, _failures()
 
 
+def test_every_voice_picker_offers_exactly_the_voices_the_backend_knows():
+    """The voice list is written out in five places; this is what keeps them equal.
+
+    It has already gone wrong once. ``kokoro_tts`` held the list, nothing imported it
+    once the app grew its own pickers, and the pruning pass removed it as dead code --
+    correctly, on the evidence available. The backend now keeps one copy, in
+    ``pipeline.voices``, and the registry derives from it; the three pickers in the app
+    cannot import a Python module, so they are pinned here instead.
+
+    Only the ids are compared. Each picker words its labels to fit its own layout --
+    "Sarah -- American Female" in the editor, a bare "Sarah" in the skill summary -- and
+    that is presentation, not fact. An id is a filename Kokoro has to recognise, so a
+    wrong one is a render that fails or a voice a story is refused.
+    """
+    import re
+    from app.backend.pipeline.voices import VOICE_IDS
+    from app.backend.services.model_registry import scan_kokoro_voices
+
+    canonical = set(VOICE_IDS)
+    check("the canonical list holds eight voices", len(VOICE_IDS) == 8, str(VOICE_IDS))
+    check("no id is repeated", len(canonical) == len(VOICE_IDS), str(VOICE_IDS))
+
+    # What /models/tts serves, with the "kokoro:" prefix the registry adds stripped off.
+    served = {m.id.split(":", 1)[1] for m in scan_kokoro_voices()}
+    check("the registry serves the canonical voices", served == canonical,
+          f"served {sorted(served)}")
+
+    # A Kokoro id is two letters, an underscore and a name: af_heart, bm_george. Anything
+    # of that shape in these files is meant to be one, so an id that is not canonical
+    # turns up as an extra and fails loudly instead of being passed over.
+    id_re = re.compile(r"\b[ab][fm]_[a-z]+\b")
+    root = Path(__file__).resolve().parents[3]
+    for rel in ("app/frontend/src/components/ScriptEditor.tsx",
+                "app/frontend/src/components/LongFormModal.tsx",
+                "app/frontend/src/components/SkillPicker.tsx",
+                "CONTRIBUTING.md"):
+        f = root / rel
+        name = rel.rsplit("/", 1)[-1]
+        if not f.exists():
+            check(f"{name} is still where the voices are pinned", False, "file is gone")
+            continue
+        found = set(id_re.findall(f.read_text(encoding="utf-8")))
+        check(f"{name} names the canonical voices", found == canonical,
+              f"extra {sorted(found - canonical)}, missing {sorted(canonical - found)}")
+
+    assert not FAIL, _failures()
+
+
 # These share one database and one PASS/FAIL list, so they run in a written order rather
 # than in whatever order discovery returns. The order is explicit; the *coverage* is not
 # allowed to be -- a test added to this file and forgotten here would silently never run,
@@ -370,6 +418,9 @@ def test_a_double_click_queues_one_render():
 # worker that starts after test_recover_orphaned_items has deliberately requeued an item
 # will pick that item up and try to render a fixture project.
 ORDER = [
+    # Touches no database and boots nothing, so it is safe anywhere; first means it still
+    # runs when a later test leaves the queue in a state that trips the ones after it.
+    "test_every_voice_picker_offers_exactly_the_voices_the_backend_knows",
     "test_characters_and_cast_round_trip_through_the_api",
     "test_version_num_survives_deletion",
     "test_project_delete_cascades_versions",

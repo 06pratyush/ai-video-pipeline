@@ -3,6 +3,7 @@ from pathlib import Path
 from dataclasses import dataclass, field, asdict
 from typing import Optional
 
+from app.backend.pipeline.voices import VOICES, registry_label
 from app.backend.services import ollama_manager
 
 
@@ -68,16 +69,7 @@ def scan_comfyui_models(comfyui_path: str | None = None) -> list[ModelInfo]:
 
 
 def scan_kokoro_voices() -> list[ModelInfo]:
-    voices = [
-        ("af_heart", "American Female - Heart"),
-        ("af_bella", "American Female - Bella"),
-        ("af_sarah", "American Female - Sarah"),
-        ("af_nicole", "American Female - Nicole"),
-        ("am_adam", "American Male - Adam"),
-        ("am_michael", "American Male - Michael"),
-        ("bf_emma", "British Female - Emma"),
-        ("bm_george", "British Male - George"),
-    ]
+    """The Kokoro voices, from the one list of them: see ``pipeline.voices``."""
     return [
         ModelInfo(
             id=f"kokoro:{vid}",
@@ -88,7 +80,9 @@ def scan_kokoro_voices() -> list[ModelInfo]:
             capabilities=["text_to_speech"],
             description=vname,
         )
-        for vid, vname in voices
+        for vid, vname in (
+            (v.id, registry_label(v)) for v in VOICES
+        )
     ]
 
 
