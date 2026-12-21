@@ -459,7 +459,6 @@ ai-video-pipeline/
 │
 ├── installer/
 │   ├── bootstrap.py             ← first-run dependency installer
-│   ├── system_check.py
 │   └── catalog.json             ← available models metadata
 │
 └── app/

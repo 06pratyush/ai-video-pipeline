@@ -674,3 +674,27 @@
 - **Context Modifications:** None.
 
 ---
+
+- **Timestamp:** 2026-12-21T04:17:25Z
+- **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** repository root, `installer/`, `.gitignore`, `README.md`
+- **Intent:** Remove only files that nothing uses. Every tracked file was checked for references first.
+- **Bugs Discovered:** None. `installer/system_check.py` said the launchers ran it, but neither did.
+- **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
+- **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
+- **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
+
+- **Timestamp:** 2026-12-21T04:28:40Z
+- **Trigger Event:** Auto-fix reported PR #18 conflicting with `main` for the third time, after PR #22 (`chore/remove-junk`) merged and moved `main` to `590f6c4`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Take main's new entry without dropping this branch's, and confirm that what #22 deleted is nothing this branch or the other three open PRs rely on.
+- **Bugs Discovered:** None. #22 removed the `.orchestrator/` helper scripts, `.claude/launch.json`, `installer/system_check.py` and two stray `ai_intro.txt` files; this branch carries only `design/`, so none of it is reachable from here. Worth noting for the three PRs still to be re-synced that `installer/system_check.py` is now gone, the same class of removal that broke the voice-list test in #10.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 2026-12-11T20:28:10Z before 2026-12-21T04:17:25Z. The work was done in a worktree detached at the PR head, because the shared checkout is on another branch, `docs/sync-with-2-3-0`, and holds an unpushed commit that is not this session's: no local branch was created or moved, and nothing in that checkout was touched.
+- **Verification:** 0 markers. 47 distinct entries in timestamp order, nothing lost from either side, nothing invented, the lone duplicate timestamp pre-existing. `git diff 4168f1b -- design/` is empty, so the nine design source files are byte-identical to the pre-merge head and still nine against main. `CONTEXT.md` is the only file differing from both parents. No test suite run: this PR touches no code.
+- **Context Modifications:** This file's seam convention has drifted. At `8eeb5e6` every one of its 40 separators was a `---` followed by a blank line; four entries added since then put the next entry immediately after the rule instead. The resolutions on this branch follow the original majority form. Nothing was reformatted, since rewriting seams nobody's change touched would bury the real diff.
+
+---
