@@ -699,3 +699,27 @@
 - **Context Modifications:** Gap: the README's opening still reads "The current release is v2.1.0" and describes 2.1.0's feature set, which is now two releases stale and visibly wrong on the repository front page. Correcting it means writing release prose for 2.3.0, whose notes still sit under `[Unreleased]` in `CHANGELOG.md`, so it is left for the author rather than guessed at.
 
 ---
+
+- **Timestamp:** 2026-12-21T04:17:25Z
+- **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** repository root, `installer/`, `.gitignore`, `README.md`
+- **Intent:** Remove only files that nothing uses. Every tracked file was checked for references first.
+- **Bugs Discovered:** None. `installer/system_check.py` said the launchers ran it, but neither did.
+- **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
+- **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
+- **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
+
+- **Timestamp:** 2026-12-21T04:33:05Z
+- **Trigger Event:** Auto-fix reported PR #11 conflicting with `main` for the third time, after PR #22 (`chore/remove-junk`) merged and moved `main` to `590f6c4`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict), `README.md` (auto-merged)
+- **Intent:** Take main's new entry without dropping this branch's, and confirm the README absorbed #22's deletion rather than keeping a path that no longer exists.
+- **Bugs Discovered:** None. #22 removed `installer/system_check.py` and with it the line naming it in the README's project tree. This branch did not touch that region, so git took main's deletion cleanly and the merged README names no such file. The MusicGen references that remain are the v1-to-v2 comparison table and the prose explaining the replacement, both contrastive rather than claims about the current pipeline.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 2026-12-11T20:30:15Z before 2026-12-21T04:17:25Z, with the separator between them written in this file's original form. Done in a worktree detached at the PR head, the shared checkout being on another branch with an unpushed commit that is not this session's; no local branch was created or moved.
+- **Verification:** 0 markers. 49 distinct entries in timestamp order, nothing lost from either side, nothing invented, the lone duplicate timestamp pre-existing. Every `AI-Video-Studio-2.3.0-*` filename in the README was re-checked by set difference against the published v2.3.0 assets and all still match. The README names nothing removed by #19 or #22. No test suite run: this PR touches no code.
+- **Context Modifications:** Still open, and now three releases stale: the README's opening says "The current release is v2.1.0" and describes 2.1.0's feature set. It needs release prose for 2.3.0, whose notes remain under `[Unreleased]` in `CHANGELOG.md`, so it is left to the author rather than guessed at.
+
+---
