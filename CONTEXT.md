@@ -606,6 +606,17 @@
 - **Context Modifications:** The engine's root is now `engineRoot()`, and nothing in Electron may assume `process.resourcesPath` is writable or persistent. Anything new the engine reads at run time must be added to `extraResources` or installed copies will not have it. Colours come from tokens only; `prompt`, `confirm` and `alert` must not be used. `ProjectHeader.STAGES` mirrors the backend's progress stage names, so a new stage has to be added there to appear in the tracker. [GAP-20] opened.
 
 ---
+- **Timestamp:** 2026-12-11T12:01:34Z
+- **Trigger Event:** `design/` had been sitting untracked in the working folder since the Arctic Ice Glass work. Asked whether to commit it, the owner said to.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `design/arctic-ice-glass/`
+- **Intent:** Version the design source the 2.2.0 interface was built from, so the tokens in `src/index.css` have a reviewable origin rather than being numbers someone once chose.
+- **Bugs Discovered:** None; nothing executable was added. Checked before committing rather than after, because this repository is public and a commit to it is a publication: every file was scanned for credentials, keys, emails and absolute paths. The only hits were the word "token" in contrast tables -- design tokens -- and `canvas.json` holds board geometry and titles only, with `attachments` empty. One thing the scan did surface: `Foundations.dc.html` refers to "Tokens that had to change from the PDF", so a source PDF exists outside the repository and is not included here.
+- **Fixes Applied:** Added 9 files, 344 KB: a design-canvas project (`Main`, `RenderLight`, `Boot`, `Foundations`, `Components`, `UXLaws`, `Brand` as `.dc.html` boards plus `canvas.json`) and `noise.png`. Committed on `feat/arctic-ice-glass`, whose tree was byte-identical to main because [PR #16] squash-merged it, so this PR's diff is exactly these files and nothing else.
+- **Verification:** `git diff --stat` against main before the commit was empty, and after it lists only the 9 added paths -- so nothing from the 2.2.0 slice is being re-proposed. No code, test or dependency changed, so no suite was re-run; the three suites were last green at 49/35/26 on the dialogue branch. NOT verified: the boards have not been opened and rendered, so whether every one still displays correctly outside the tool that made them is unknown; and no check ties these tokens to the values actually in `app/frontend/src/index.css`, so the two can drift apart silently from here.
+- **Context Modifications:** `design/` is now tracked, and was never in `.gitignore` -- unlike `docs/`, `memory/` and `.claude/`, which are. Anything added under it from now on is published on push. The design source and the CSS tokens are two copies of the same decisions with nothing keeping them in step, which is the kind of duplication this log has twice resolved by deleting one side; if they diverge, `src/index.css` is the one that ships.
+
+---
 - **Timestamp:** 2026-12-11T17:28:04Z
 - **Trigger Event:** User request: remove unused, duplicate and previous-version code, fix bugs and conflicts, and make the application less heavy.
 - **Author/Agent:** Claude Opus 5.5 for 06pratyush
@@ -628,6 +639,18 @@
 - **Context Modifications:** `PYTHON_URL` and `PYTHON_SHA256` change together. The three supported versions are listed in `bootstrap.py`, `main.ts` and `installer.nsh`. The installer is still unsigned, so SmartScreen warns.
 
 ---
+- **Timestamp:** 2026-12-11T19:21:25Z
+- **Trigger Event:** Auto-fix reported PR #18 conflicting with `main` after 2.3.0 landed. One conflict, in `CONTEXT.md`: this branch's single entry against main's two.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md`
+- **Intent:** Keep all three entries in timestamp order. No product decision: appends to the same tail, which is what every PR here collides on.
+- **Bugs Discovered:** None in this merge. Recording the mistake that produced this PR, because it will recur: the entry of 2026-12-11T12:01:34Z verifies the `design/` commit with `git diff --stat` against main, which compares trees and was empty. GitHub diffs a PR from the **merge base**, and for a squash-merged branch that base is the commit *before* the squash. PR #17 was opened on `feat/arctic-ice-glass` on that basis and showed 61 files, conflicting, re-proposing the whole 2.2.0 slice; it was closed and this branch cut from main's tip in its place, where the diff is the intended 10 paths. Equal trees do not imply an empty PR diff. Check `git diff main...HEAD` (three dots), not `git diff main HEAD`.
+- **Fixes Applied:** The branch's entry (12:01:34Z) then main's two (17:28:04Z, 18:41:55Z), separated by the file's own `---` convention; a stray blank line after the preceding separator was dropped.
+- **Verification:** 0 markers; 44 entries in timestamp order (main 43 + branch 42 over a shared 41); nothing lost from either side and nothing invented. `design/` is byte-identical to the cherry-picked commit and still 9 files added against main. No code or test file is touched by this PR, so no suite was run.
+- **Context Modifications:** None. Every open PR here appends to this file's tail, so each one conflicts as soon as another merges; resolving by timestamp order is the standing answer.
+
+---
+
 - **Timestamp:** 2026-12-11T19:23:38Z
 - **Trigger Event:** User request: make the README's Linux download names match the v2.3.0 release.
 - **Author/Agent:** Claude Opus 5.5 for 06pratyush
@@ -639,6 +662,19 @@
 - **Context Modifications:** None.
 
 ---
+
+- **Timestamp:** 2026-12-11T20:28:10Z
+- **Trigger Event:** Auto-fix reported PR #18 conflicting with `main` again, after PR #21 merged and moved `main` to `a900e63`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Take main's new entry without dropping this branch's, and prove the design source files came through the merge untouched.
+- **Bugs Discovered:** None. Second consecutive mechanical re-sync of this branch: it carries only `design/` plus its own log entry, so nothing it owns can collide with main's code.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 19:21:25Z before 19:23:38Z, separated by the file's own `---` rule. Nothing else changed.
+- **Verification:** 0 markers. 45 distinct entries in timestamp order; nothing lost from either side, nothing invented; the lone duplicate timestamp is the pre-existing `2026-11-25T13:08:38Z`. `git diff 328e894 -- design/` is empty, so the 9 design source files are byte-identical to the pre-merge head and still 9 files against main. `CONTEXT.md` is the only file differing from both parents. No test suite run: this PR touches no code.
+- **Context Modifications:** None.
+
+---
+
 - **Timestamp:** 2026-12-21T04:17:25Z
 - **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
 - **Author/Agent:** Claude Opus 5.5 for 06pratyush
@@ -648,5 +684,17 @@
 - **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
 - **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
 - **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
+
+- **Timestamp:** 2026-12-21T04:28:40Z
+- **Trigger Event:** Auto-fix reported PR #18 conflicting with `main` for the third time, after PR #22 (`chore/remove-junk`) merged and moved `main` to `590f6c4`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Take main's new entry without dropping this branch's, and confirm that what #22 deleted is nothing this branch or the other three open PRs rely on.
+- **Bugs Discovered:** None. #22 removed the `.orchestrator/` helper scripts, `.claude/launch.json`, `installer/system_check.py` and two stray `ai_intro.txt` files; this branch carries only `design/`, so none of it is reachable from here. Worth noting for the three PRs still to be re-synced that `installer/system_check.py` is now gone, the same class of removal that broke the voice-list test in #10.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 2026-12-11T20:28:10Z before 2026-12-21T04:17:25Z. The work was done in a worktree detached at the PR head, because the shared checkout is on another branch, `docs/sync-with-2-3-0`, and holds an unpushed commit that is not this session's: no local branch was created or moved, and nothing in that checkout was touched.
+- **Verification:** 0 markers. 47 distinct entries in timestamp order, nothing lost from either side, nothing invented, the lone duplicate timestamp pre-existing. `git diff 4168f1b -- design/` is empty, so the nine design source files are byte-identical to the pre-merge head and still nine against main. `CONTEXT.md` is the only file differing from both parents. No test suite run: this PR touches no code.
+- **Context Modifications:** This file's seam convention has drifted. At `8eeb5e6` every one of its 40 separators was a `---` followed by a blank line; four entries added since then put the next entry immediately after the rule instead. The resolutions on this branch follow the original majority form. Nothing was reformatted, since rewriting seams nobody's change touched would bury the real diff.
 
 ---
