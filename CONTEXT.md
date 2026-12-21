@@ -650,3 +650,14 @@
 - **Context Modifications:** None to the code. For future doc passes: **`docs/` is gitignored** (`.gitignore` line 47, set by `abed23b` "Hide development docs from public repo"), so `ARCHITECTURE.md` and the rest are a maintainer-local reference and edits to them are never committed — the published documentation is `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CONTEXT.md`, `REVIEW_AND_MERGE.md`, `SECURITY.md` and `CODE_OF_CONDUCT.md`, and a fact that must reach users belongs in one of those. Nothing published links into `docs/`, which is what keeps that arrangement from producing dead links; it should stay that way. Also: `docs/PROJECT_OVERVIEW.md` is a version 1 record and is not to be refreshed; its banner says so. The three test suites and their 119 checks are now a documented promise in two files, so a suite that gains or loses tests has to update both, and `ProjectHeader.STAGES` is now quoted in the README as "7-stage tracker" as well as mirroring the backend's stage names.
 
 ---
+- **Timestamp:** 2026-12-21T04:17:25Z
+- **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** repository root, `installer/`, `.gitignore`, `README.md`
+- **Intent:** Remove only files that nothing uses. Every tracked file was checked for references first.
+- **Bugs Discovered:** None. `installer/system_check.py` said the launchers ran it, but neither did.
+- **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
+- **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
+- **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
