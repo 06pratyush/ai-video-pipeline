@@ -6,9 +6,8 @@ __pycache__/
 *.pyc
 *.pyo
 
-# Output files (too large for GitHub). outputs/scripts/ holds sample scripts and stays tracked.
-outputs/*
-!outputs/scripts/
+# Output files (too large for GitHub)
+outputs/
 app/projects/
 
 # Runtime / bundled assets (downloaded at install time)
@@ -18,9 +17,6 @@ app/runtime/models/
 
 # Database
 app/backend/db.sqlite
-
-# Legacy SD1.5 workflow (machine specific). The v2 workflows in app/workflows/ name models
-# by file name only, so they are portable and tracked.
 
 # Environment variables
 .env
@@ -48,9 +44,7 @@ docs/
 app/frontend/build/README.md
 memory/
 .claude/
-
-.orchestrator/logs/
-.orchestrator/tmp/
+.orchestrator/
 
 # The engine's output, written at launch
 /daemon.log

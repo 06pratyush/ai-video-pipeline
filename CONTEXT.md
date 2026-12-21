@@ -727,3 +727,27 @@
 - **Context Modifications:** Gap: four further copies of the voice list remain unpinned -- three in the frontend components named above and one in `CONTRIBUTING.md`. A Python test cannot sensibly parse the TSX ones, so closing this needs either a shared generated constant or a lint step, and it is left open rather than half-done.
 
 ---
+
+- **Timestamp:** 2026-12-21T04:17:25Z
+- **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** repository root, `installer/`, `.gitignore`, `README.md`
+- **Intent:** Remove only files that nothing uses. Every tracked file was checked for references first.
+- **Bugs Discovered:** None. `installer/system_check.py` said the launchers ran it, but neither did.
+- **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
+- **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
+- **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
+
+- **Timestamp:** 2026-12-21T04:38:40Z
+- **Trigger Event:** User asked for PR #10 to be brought up to date again, after PR #22 (`chore/remove-junk`) merged and moved `main` to `590f6c4`.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `CONTEXT.md` (sole conflict)
+- **Intent:** Absorb #22 without disturbing the CI fix another session pushed to this branch, and check the pruning against this branch's code rather than assuming the previous round's clearance still held.
+- **Bugs Discovered:** None, and notably none of the kind the last round produced. #22 removed `installer/system_check.py`, the `.orchestrator/` scripts, `.claude/launch.json` and two `ai_intro.txt` files; a search of `app/`, `scripts/`, `stories/` and `.github/` finds no reference to any of them, so nothing on this branch was anchored to a file that has gone. The branch head on GitHub had moved from `3f1dafe` to `663b696`: a commit of 2026-12-15 by another session adding numpy and soundfile to the Tests workflow, built on top of this session's work rather than rewriting it, so the merge was taken from that head and the commit is preserved.
+- **Fixes Applied:** The single `CONTEXT.md` tail conflict resolved by keeping both entries in timestamp order, 2026-12-13T07:14:30Z before 2026-12-21T04:17:25Z, the separator between them written in this file's original form. Nothing else changed; the merge base was already `a900e63`, so only #22 had to be absorbed.
+- **Verification:** 0 markers. `test_v2_pipeline` 35 passed, `test_shared_render` 58 passed, `test_data_integrity` 38 passed, 0 failed -- 131 in all, the voice-list test re-anchored last round among them. 51 distinct log entries in timestamp order, nothing lost from either side, nothing invented, the lone duplicate timestamp pre-existing. `CONTEXT.md` is the only file differing from both parents. `.github/workflows/tests.yml` is byte-identical to `663b696` and `main` never touched it since the merge base, so the numpy and soundfile install stands uncontested rather than having survived a contest.
+- **Context Modifications:** Still open from the previous round: four copies of the Kokoro voice list remain unpinned, three in frontend components and one in `CONTRIBUTING.md`, needing a shared generated constant or a lint step rather than a Python test.
+
+---
