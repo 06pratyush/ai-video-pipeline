@@ -1,6 +1,10 @@
 <div align="center">
 
-<img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.0.0-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.0.0" />
+<img src="app/frontend/src/assets/mark.svg" width="128" height="128" alt="AI Video Studio logo: a play button cut from three facets of ice" />
+
+<br>
+
+<img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.3.0-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.3.0" />
 
 # AI Video Studio
 
@@ -69,6 +73,10 @@ assembles the result.
 v1 described the pipeline; v2 is the version that renders a finished, consistent, smooth video on an
 8 GB laptop GPU. Everything below was built and verified on an RTX 4060 Laptop (8 GB VRAM, 16 GB RAM).
 
+The current release is **[v2.3.0](https://github.com/06pratyush/ai-video-pipeline/releases/tag/v2.3.0)**. It adds
+a Windows installer that can set up Python for you, lets a failed render pick up where it stopped, and fixes
+**Generate again** reusing old clips. [CHANGELOG.md](CHANGELOG.md) has the full list.
+
 | | v1.0.0 | v2.0 |
 |---|---|---|
 | **Renders a video at all** | No: the shipped ComfyUI workflow was an SD1.5 *image* graph, the client waited forever for a key ComfyUI never sends, and ComfyUI could not start (doubled path) | Yes, end to end, on an 8 GB laptop GPU |
@@ -80,7 +88,7 @@ v1 described the pipeline; v2 is the version that renders a finished, consistent
 | **GPU use** | Backend PyTorch was CPU-only | Every model stage on CUDA (TTS, Whisper, FLUX, Wan, RIFE, ESRGAN, ACE-Step), encodes on NVENC; `scripts/doctor.py` proves it |
 | **Upscale** | CPU `super2xbr` | Optional Real-ESRGAN x2 on the GPU |
 | **Model install** | Not wired | `scripts/setup_models.py`: resumable, exact-size and sha256 checked, host-allowlisted |
-| **Tests** | Data-integrity tests | + 20 v2 tests incl. safety (no `shell=True`, local-only ComfyUI, download allowlist, path escapes, caption escaping) |
+| **Tests** | Data-integrity tests, never run automatically | **119 across three suites, green in CI on every push** — the workflow graphs and ComfyUI client, the shared render path, caption timing, data integrity, and the safety invariants (no `shell=True`, local-only ComfyUI, download allowlist, path escapes, caption escaping) |
 
 ### v2 models (all local, all on the GPU)
 
@@ -238,7 +246,7 @@ Write a script. Pick a Skill. Hit Generate. Five to fifteen minutes later you ha
 | **Upscaling** | Real-ESRGAN x2 in ComfyUI (GPU) | Optional | ~7 min per scene |
 | **Background music** | ACE-Step 3.5B (GPU) | With a music mood | see v2 timings |
 | **Subtitles** | faster-whisper (GPU), word timestamps | Optional | seconds |
-| **Color + mux** | FFmpeg `curves` + `eq` + `concat` | Always | ~30s |
+| **Cut, grade and mux** | FFmpeg — one filter graph, three encodes | Always | ~30s |
 
 </details>
 
@@ -369,7 +377,7 @@ The Render tab exposes four toggles independent of the Skill:
 | **Subtitles**          | faster-whisper transcription → FFmpeg subtitle burn | ~10s per minute of audio |
 | **Background Music**   | ACE-Step mood-matched composition + auto-ducking mix | one track per film |
 | **Frame Interpolation** | RIFE 4.9 in ComfyUI | +30% render time |
-| **Upscaling**          | FFmpeg super2xbr+lanczos (Real-ESRGAN swap-in) | +20% render time |
+| **Upscaling**          | Real-ESRGAN x2 in ComfyUI | +20% render time |
 
 Skills auto-enable some toggles by default (e.g. Social Short turns on subtitles because mobile viewers watch muted).
 
@@ -419,9 +427,10 @@ Three-tier system designed so each layer can evolve independently:
 ╔══════════════════════════════════════════════════════════════╗
 ║   ELECTRON FRONTEND        React 18 · Vite · Zustand · TW    ║
 ║   ─────────────────                                          ║
-║   • Project library · script editor · render panel           ║
-║   • Real-time WebSocket progress · live VRAM meter           ║
-║   • Model browser · template browser · batch modal           ║
+║   • Project library · script editor · scenes · cast · render ║
+║   • Live WebSocket progress · 7-stage tracker · VRAM meter   ║
+║   • Model browser · template browser · batch · long-form     ║
+║   • Arctic Ice Glass, light + dark · Ctrl K palette          ║
 ╚════════════════════════════╤═════════════════════════════════╝
                              │   REST + WebSocket
                              │   http://localhost:7860
@@ -432,7 +441,7 @@ Three-tier system designed so each layer can evolve independently:
 ║   • Generation queue (SQLite persistence, survives restarts) ║
 ║   • VRAM-aware model lifecycle, smart fallback routing       ║
 ║   • Scene cache (sha256 of prompt+seed+model+resolution)     ║
-║   • 11 REST routes · 1 WebSocket · auto-update checker       ║
+║   • 10 REST routers · 1 WebSocket · auto-update checker      ║
 ╚═══════╤═══════════════════╤══════════════════╤═══════════════╝
         ▼                   ▼                  ▼
    ┌─────────┐         ┌─────────┐         ┌─────────┐
@@ -457,6 +466,15 @@ ai-video-pipeline/
 ├── README.md
 ├── LICENSE
 │
+├── stories/                     ← story files for the CLI renderer
+│
+├── scripts/
+│   ├── render_story.py          ← render a story file, no app needed
+│   ├── setup_models.py          ← resumable, checksummed downloads
+│   ├── setup_nodes.py           ← ComfyUI custom nodes, pinned
+│   ├── doctor.py                ← proves every stage is on the GPU
+│   └── sweep_clip.py            ← one scene, many settings
+│
 ├── installer/
 │   ├── bootstrap.py             ← first-run dependency installer
 │   └── catalog.json             ← available models metadata
@@ -464,11 +482,13 @@ ai-video-pipeline/
 └── app/
     ├── backend/                 ← FastAPI daemon (Python)
     │   ├── main.py, daemon.py, db.py, version.py
-    │   ├── routes/              ← 11 REST endpoints
-    │   ├── services/            ← queue, cache, VRAM, registry
-    │   ├── pipeline/            ← Gemma, Kokoro, FLUX, Wan, Whisper,
-    │   │                           ACE-Step, RIFE, ESRGAN, FFmpeg
-    │   └── models/              ← SQLAlchemy ORM
+    │   ├── routes/              ← 10 REST routers
+    │   ├── services/            ← queue, cache, VRAM, paths,
+    │   │                           versioning, compute backend
+    │   ├── pipeline/            ← Gemma, Kokoro, Whisper, FLUX, Wan,
+    │   │                           ACE-Step, RIFE + ESRGAN, the edit
+    │   ├── models/              ← SQLAlchemy ORM
+    │   └── tests/               ← plain `python`, no GPU, run in CI
     │
     ├── frontend/                ← Electron + React + Vite
     │   ├── electron/main.ts + preload.ts
@@ -477,8 +497,10 @@ ai-video-pipeline/
     ├── runtime/                 ← created at first launch
     │   ├── python/              ← bundled venv
     │   ├── comfyui/             ← cloned ComfyUI
+    │   ├── ffmpeg/              ← bundled binary, if not on PATH
     │   └── models/              ← downloaded weights
     │
+    ├── workflows/               ← 5 ComfyUI graphs, in API format
     ├── skills/                  ← 7 JSON Skill presets
     └── projects/                ← user projects per-id
 ```
@@ -542,7 +564,7 @@ Good places to start, roughly easiest first:
 | **New Skills** | A JSON preset in `app/skills/` — no Python needed. See [Adding a Skill](CONTRIBUTING.md#adding-a-skill) |
 | **Colour grades** | Extra FFmpeg post-processing presets in `POST_FILTERS`, `pipeline/edit.py` |
 | **Docs & troubleshooting** | Symptoms you hit that [Troubleshooting](#troubleshooting) does not cover |
-| **Tests** | Automated coverage is a Phase 9 goal; `app/backend/tests/` is the beachhead |
+| **Tests** | 119 checks run in CI already; what they cannot cover is a real render, because the models are local |
 | **Real-ESRGAN / RIFE nodes** | Native ComfyUI node integrations to replace the FFmpeg fallbacks |
 | **AMD ROCm support** | A working Wan2.2 path for non-NVIDIA GPUs |
 | **Mobile companion** | Trigger and monitor renders from a phone |
@@ -690,6 +712,6 @@ Built on the shoulders of these excellent open-source projects:
 
 <br><br>
 
-<sub>Released under the MIT License · v2.0.0</sub>
+<sub>Released under the MIT License · v2.3.0</sub>
 
 </div>

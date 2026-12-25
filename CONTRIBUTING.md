@@ -43,7 +43,7 @@ You do not need to write Python to be useful here. Roughly easiest first:
 | **Add a Skill** (style preset) | JSON only | `app/skills/` — see [Adding a Skill](#adding-a-skill) |
 | **Add a colour grade** | FFmpeg filters | `POST_FILTERS` in `pipeline/edit.py` |
 | **Add a voice or music mood** | Python, small | the voice lists in `app/frontend/src`, `MOOD_TAGS` in `pipeline/music_client.py` |
-| **Write tests** | Python, pytest | `app/backend/tests/` — coverage is a Phase 9 goal |
+| **Write tests** | Python, no framework | `app/backend/tests/` — plain `def test_*` with bare asserts |
 | **Add a pipeline module** | Python + the tool | `app/backend/pipeline/` — see [Adding a pipeline module](#adding-a-pipeline-module) |
 | **AMD ROCm support** | CUDA/ROCm porting | A working Wan2.2 path for non-NVIDIA GPUs |
 
@@ -253,7 +253,20 @@ Both go through `app/frontend/src/api/backend.ts`. Add new endpoints there with 
 
 ## Testing
 
-We currently rely on manual testing — automated test coverage is a Phase 9 goal. Before pushing:
+Three Python suites, 119 checks in all, run on every push and pull request
+(`.github/workflows/tests.yml`). They need no GPU and no models:
+
+| Suite | Covers |
+|-------|--------|
+| `test_v2_pipeline.py` | the workflow graphs, the ComfyUI client, caption timing, the safety invariants |
+| `test_shared_render.py` | prompt construction, the keyframe sidecar, `--only`, engine degradation, the clip sweep |
+| `test_data_integrity.py` | boots the real FastAPI app against a throwaway SQLite file |
+
+Each file discovers and runs its own tests and exits 1 on failure, so they are run with plain
+`python`, not pytest — there is no `conftest.py` and no root pytest config anywhere in the repo.
+Install ffmpeg before running them, or two tests in `test_v2_pipeline.py` skip themselves silently.
+
+What CI still cannot do is render anything — the models are local. So before pushing:
 
 1. `cd app/frontend && npm run typecheck` — zero errors
 2. Backend starts cleanly: `python -m uvicorn app.backend.main:app`
@@ -267,7 +280,11 @@ We currently rely on manual testing — automated test coverage is a Phase 9 goa
 ```bash
 cd app/frontend && npm run typecheck          # must be clean, zero errors
 python -m uvicorn app.backend.main:app        # must boot without a traceback
-python -m pytest app/backend/tests/           # needs httpx (a test-only dependency)
+
+# The three suites. Plain python, not pytest. Needs ffmpeg on PATH.
+python app/backend/tests/test_v2_pipeline.py
+python app/backend/tests/test_shared_render.py
+python app/backend/tests/test_data_integrity.py
 ```
 
 Then run one real 1-scene render with the default Skill. If you touched the pipeline, run a second

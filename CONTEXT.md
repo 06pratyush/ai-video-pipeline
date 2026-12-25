@@ -639,6 +639,17 @@
 - **Context Modifications:** None.
 
 ---
+- **Timestamp:** 2026-12-13T06:14:49Z
+- **Trigger Event:** User request: update the documentation to the current state of the project.
+- **Author/Agent:** Claude Opus 5 for 06pratyush
+- **Target Subsystem:** `README.md`, `CONTRIBUTING.md`, `SECURITY.md` (published); `docs/ARCHITECTURE.md` (gitignored, maintainer-local)
+- **Intent:** Audit the docs against the code as it stands after 2.3.0 and correct only what no longer matches. `docs/PROJECT_OVERVIEW.md` is deliberately out of date — it carries a banner marking it a record of version 1 — so it was read and left alone.
+- **Bugs Discovered:** (1) `ARCHITECTURE.md`'s generation flow still showed the six-pass edit — `interpolating` via FFmpeg minterpolate, `merging` via amix, `upscaling` via super2xbr, `post_processing`, `subtitles` — which the previous two entries removed; the real sequence has been one `merging`/`edit` pass through `pipeline/edit.py` since then, and the diagram also omitted `refs`, `keyframes`, `clips` and `smooth` entirely. (2) Its module lists predated six additions and five deletions: no `image_client` (the FLUX keyframes, the headline v2 feature), `stages`, `render_spec`, `story_edit`, `comfy_client`, `ffmpeg_tools`, `otio_export`, `compute_backend`, `long_form_chunker`, `project_spec`, `paths`, `versioning` or `themeStore`; `/longform` and `/updates` were missing from the router list. (3) The README's version badge and footer both still read 2.0.0 against a 2.3.0 `version.py`. (4) It counted 11 REST routers, twice; there are 10 since `routes/voices.py` went. (5) Its quality table still credited upscaling to "FFmpeg super2xbr+lanczos (Real-ESRGAN swap-in)". (6) **The test claims were the worst of it:** the README called coverage "a Phase 9 goal" and `app/backend/tests/` "the beachhead", and `CONTRIBUTING.md` said "we currently rely on manual testing", three weeks after `.github/workflows/tests.yml` started running all three suites on every push. `CONTRIBUTING.md` also told contributors to run them with `python -m pytest`, which is not how they are run anywhere — they are pytest-independent by design, and the workflow says so in a comment.
+- **Fixes Applied:** The flow diagram now carries the real stage names with their broadcast fractions (.05 refining -> .10 prompts -> .20 audio -> word timings -> .24 refs -> .26 keyframes -> .30 clips -> .70 smooth -> .75 music -> .76 merging -> .78 edit -> 1.00 done). The router, service, pipeline and store lists are regenerated from the directories. The VRAM section now names all three ways onto the card and says that nothing arbitrates between them. Both file-layout trees gained `scripts/`, `tests/`, `workflows/`, `stories/` and the bundled `ffmpeg/`. The README's frontend box gained the four tabs, the 7-stage tracker, long-form, the theme and the `Ctrl K` palette from 2.2.0. The testing guidance in both files now names the three suites, what each covers, that they run on plain `python`, and that ffmpeg must be installed or two of them skip themselves silently.
+- **Verification:** All three suites were run the documented way with `venv311`: `test_v2_pipeline.py` -> `31 passed, 0 failed`; `test_shared_render.py` -> `50 passed, 0 failed`; `test_data_integrity.py` -> `38 passed, 0 failed`. 119 is the figure now quoted in the docs and it is the sum of those three runs, not an estimate. Every corrected fact was read back out of the code rather than recalled: the stage names and fractions from `generation_queue.py`, the routers from `main.py`, the module lists from the directories, the seven tracker stages from `ProjectHeader.tsx`, the model ids from `catalog.json`, the bundled-ffmpeg path from `bootstrap.py`. The box-drawing blocks in both files were rewritten through a script that pads to the measured inner width and refuses a line that overflows, then checked line by line, because a hand-edited box silently loses its right-hand border. NOT verified: nothing was rendered, and no screen was opened — this change touches only Markdown.
+- **Context Modifications:** None to the code. For future doc passes: **`docs/` is gitignored** (`.gitignore` line 47, set by `abed23b` "Hide development docs from public repo"), so `ARCHITECTURE.md` and the rest are a maintainer-local reference and edits to them are never committed — the published documentation is `README.md`, `CONTRIBUTING.md`, `CHANGELOG.md`, `CONTEXT.md`, `REVIEW_AND_MERGE.md`, `SECURITY.md` and `CODE_OF_CONDUCT.md`, and a fact that must reach users belongs in one of those. Nothing published links into `docs/`, which is what keeps that arrangement from producing dead links; it should stay that way. Also: `docs/PROJECT_OVERVIEW.md` is a version 1 record and is not to be refreshed; its banner says so. The three test suites and their 119 checks are now a documented promise in two files, so a suite that gains or loses tests has to update both, and `ProjectHeader.STAGES` is now quoted in the README as "7-stage tracker" as well as mirroring the backend's stage names.
+
+---
 - **Timestamp:** 2026-12-21T04:17:25Z
 - **Trigger Event:** User request: remove what the repository does not need, keeping its history and versions, without breaking anything.
 - **Author/Agent:** Claude Opus 5.5 for 06pratyush
@@ -648,5 +659,38 @@
 - **Fixes Applied:** Removed `.orchestrator/` (a local-model helper and its session notes), `.claude/launch.json` (editor settings in an already ignored folder), two version 1 sample scripts named `ai_intro.txt`, and `installer/system_check.py`. Tidied the ignore rules that existed for them.
 - **Verification:** Test suites 31, 50 and 38 passed; typecheck clean; `npm ci` and `npm run build:win` succeeded from a clean checkout. The packaged engine's file list differs only by `system_check.py`.
 - **Context Modifications:** `outputs/`, `.claude/` and `.orchestrator/` are now ignored entirely. Earlier entries that mention `.orchestrator/` describe history; the files remain in git history.
+
+---
+- **Timestamp:** 2026-12-21T14:38:01Z
+- **Trigger Event:** User request: bring the local checkout and its documentation level with the 2.3.0 release.
+- **Author/Agent:** Claude Opus 5.5 for 06pratyush
+- **Target Subsystem:** `CHANGELOG.md`
+- **Intent:** Give the released 2.3.0 changes their own changelog section.
+- **Bugs Discovered:** v2.3.0 shipped on 2026-12-11 with all of its changes still listed under "Unreleased".
+- **Fixes Applied:** Those entries now sit under `[2.3.0] — 2026-12-11`, with an empty "Unreleased" above. Merged main into this branch.
+- **Verification:** The changelog on main was identical to the one at tag v2.3.0, so nothing later was filed under the release. Test suites 31, 50 and 38 passed after the merge.
+- **Context Modifications:** None.
+
+---
+- **Timestamp:** 2026-12-25T02:26:00Z
+- **Trigger Event:** User request: put the logo on the repository, and update the release and README.
+- **Author/Agent:** Claude Opus 5.6 for 06pratyush
+- **Target Subsystem:** `README.md`; and, outside git, the v2.3.0 release notes
+- **Intent:** Show the app's logo on the repository page and the release page, and say what the current release contains.
+- **Bugs Discovered:** The v2.3.0 release notes were only the generated list of two pull requests.
+- **Fixes Applied:** The README header shows `app/frontend/src/assets/mark.svg`, the app's own file rather than a copy, and "What's new in v2" names v2.3.0 as the current release. The release notes are written from the `[2.3.0]` changelog section, with the logo loaded from the `v2.3.0` tag.
+- **Verification:** The logo file exists at tag v2.3.0 and is unchanged since. No code changed, so no test suite was run.
+- **Context Modifications:** The README and the v2.3.0 release notes now depend on the path of `mark.svg`; moving it breaks the README image, not the release one. The "current release" paragraph in the README needs updating with each release.
+
+---
+- **Timestamp:** 2026-12-25T02:29:43Z
+- **Trigger Event:** User request: update the link preview image and the website icon to the new logo.
+- **Author/Agent:** Claude Opus 5.6 for 06pratyush
+- **Target Subsystem:** `.github/social-preview.py`, `.github/social-preview.png`, `site/`, `.github/workflows/pages.yml`
+- **Intent:** Use the app's logo wherever the old purple play button remained.
+- **Bugs Discovered:** (1) The preview card still named Wan2.1 and MusicGen. (2) Its background glow ended in a visible vertical line, because Pillow's radial gradient is about 181, not 255, at the middle of each side.
+- **Fixes Applied:** The card draws `app/frontend/build/icon.png` in the app's colours, lists the v2 pipeline and fades fully. The site's tab icon and header mark use `icon.svg`, which the Pages workflow copies from `app/frontend/src/assets/mark.svg`.
+- **Verification:** The card was inspected at full size. The site was assembled with the workflow's copy steps, served locally and opened; the icon loads. The Pages workflow itself runs only on main and has not run.
+- **Context Modifications:** `site/` opened directly from the checkout shows no icon, because `icon.svg` exists only after assembly. The card must be uploaded by hand under Settings, General, Social preview. The site's page colours are still the old ones.
 
 ---

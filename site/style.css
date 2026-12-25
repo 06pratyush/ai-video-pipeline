@@ -90,8 +90,8 @@ pre code { background: none; border: 0; padding: 0; color: var(--txt-dim); }
 .brand { display: inline-flex; align-items: center; gap: 10px; color: var(--txt); font-weight: 700; letter-spacing: -.01em; }
 .brand:hover { text-decoration: none; }
 .brand-mark {
-  width: 16px; height: 16px; border-radius: 4px; flex: none;
-  background: linear-gradient(135deg, var(--indigo), #a855f7);
+  width: 24px; height: 24px; flex: none;
+  background: url(icon.svg) center / contain no-repeat;
 }
 .nav nav { display: flex; align-items: center; gap: 22px; }
 .nav nav a { color: var(--txt-dim); font-size: 15px; }

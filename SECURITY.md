@@ -88,7 +88,7 @@ Not vulnerabilities in this project. Reporting these will get a polite pointer b
 - **No authentication on the localhost daemon** — by design; see `[GAP-03]`
 - **An attacker who already has your user account.** Local code execution as the same user is above
   the trust boundary; such an attacker does not need our API
-- **Findings in upstream projects.** ComfyUI, Ollama, Wan2.1, FFmpeg, PyTorch, Electron. Report
+- **Findings in upstream projects.** ComfyUI, Ollama, Wan2.2, FLUX, FFmpeg, PyTorch, Electron. Report
   those upstream. If our *integration* makes an upstream issue exploitable in a way it otherwise
   would not be, that is in scope — say so explicitly
 - **Dependency CVEs with no reachable path** in this application. A scanner's output is a starting

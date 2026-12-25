@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [2.3.0] — 2026-12-11
+
 ### Added
 - **A proper Windows installer**, in the app's own look. It asks whether you want a desktop
   shortcut, and an upgrade remembers the answer. It can install Python 3.11 when the computer
