@@ -683,3 +683,14 @@
 - **Context Modifications:** The README and the v2.3.0 release notes now depend on the path of `mark.svg`; moving it breaks the README image, not the release one. The "current release" paragraph in the README needs updating with each release.
 
 ---
+- **Timestamp:** 2026-12-25T02:29:43Z
+- **Trigger Event:** User request: update the link preview image and the website icon to the new logo.
+- **Author/Agent:** Claude Opus 5.6 for 06pratyush
+- **Target Subsystem:** `.github/social-preview.py`, `.github/social-preview.png`, `site/`, `.github/workflows/pages.yml`
+- **Intent:** Use the app's logo wherever the old purple play button remained.
+- **Bugs Discovered:** (1) The preview card still named Wan2.1 and MusicGen. (2) Its background glow ended in a visible vertical line, because Pillow's radial gradient is about 181, not 255, at the middle of each side.
+- **Fixes Applied:** The card draws `app/frontend/build/icon.png` in the app's colours, lists the v2 pipeline and fades fully. The site's tab icon and header mark use `icon.svg`, which the Pages workflow copies from `app/frontend/src/assets/mark.svg`.
+- **Verification:** The card was inspected at full size. The site was assembled with the workflow's copy steps, served locally and opened; the icon loads. The Pages workflow itself runs only on main and has not run.
+- **Context Modifications:** `site/` opened directly from the checkout shows no icon, because `icon.svg` exists only after assembly. The card must be uploaded by hand under Settings, General, Social preview. The site's page colours are still the old ones.
+
+---

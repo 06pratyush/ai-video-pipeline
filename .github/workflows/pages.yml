@@ -4,11 +4,12 @@ name: Deploy site
 # than the classic "/docs folder" Pages source, because docs/ is gitignored in
 # this repository — using it would mean reversing that decision.
 #
-# Two files are copied in at build time instead of being duplicated in git, so
+# Three files are copied in at build time instead of being duplicated in git, so
 # each has exactly one source of truth:
 #   llms.txt                   -> served at the site root, which is where the
 #                                 llmstxt.org convention expects it
 #   .github/social-preview.png -> served as og.png for link previews
+#   app/frontend/src/assets/mark.svg -> served as icon.svg, the app's own logo
 
 on:
   push:
@@ -17,6 +18,7 @@ on:
       - 'site/**'
       - 'llms.txt'
       - '.github/social-preview.png'
+      - 'app/frontend/src/assets/mark.svg'
       - '.github/workflows/pages.yml'
   workflow_dispatch:
 
@@ -51,10 +53,11 @@ jobs:
           cp -r site/. _site/
           cp llms.txt _site/llms.txt
           cp .github/social-preview.png _site/og.png
+          cp app/frontend/src/assets/mark.svg _site/icon.svg
 
           # Fail loudly rather than publishing a page with a broken card or a
           # 404 on a link the footer advertises.
-          for f in index.html style.css llms.txt og.png robots.txt sitemap.xml; do
+          for f in index.html style.css llms.txt og.png icon.svg robots.txt sitemap.xml; do
             test -s "_site/$f" || { echo "::error::missing or empty: $f"; exit 1; }
           done
           echo "site assembled:"
