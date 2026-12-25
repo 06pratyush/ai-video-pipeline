@@ -672,3 +672,14 @@
 - **Context Modifications:** None.
 
 ---
+- **Timestamp:** 2026-12-25T02:26:00Z
+- **Trigger Event:** User request: put the logo on the repository, and update the release and README.
+- **Author/Agent:** Claude Opus 5.6 for 06pratyush
+- **Target Subsystem:** `README.md`; and, outside git, the v2.3.0 release notes
+- **Intent:** Show the app's logo on the repository page and the release page, and say what the current release contains.
+- **Bugs Discovered:** The v2.3.0 release notes were only the generated list of two pull requests.
+- **Fixes Applied:** The README header shows `app/frontend/src/assets/mark.svg`, the app's own file rather than a copy, and "What's new in v2" names v2.3.0 as the current release. The release notes are written from the `[2.3.0]` changelog section, with the logo loaded from the `v2.3.0` tag.
+- **Verification:** The logo file exists at tag v2.3.0 and is unchanged since. No code changed, so no test suite was run.
+- **Context Modifications:** The README and the v2.3.0 release notes now depend on the path of `mark.svg`; moving it breaks the README image, not the release one. The "current release" paragraph in the README needs updating with each release.
+
+---

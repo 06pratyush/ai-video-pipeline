@@ -1,5 +1,9 @@
 <div align="center">
 
+<img src="app/frontend/src/assets/mark.svg" width="128" height="128" alt="AI Video Studio logo: a play button cut from three facets of ice" />
+
+<br>
+
 <img src="https://img.shields.io/badge/AI%20VIDEO%20STUDIO-2.3.0-6366f1?style=for-the-badge&labelColor=0a0a0b" alt="AI Video Studio v2.3.0" />
 
 # AI Video Studio
@@ -68,6 +72,10 @@ assembles the result.
 **Version 2.0 is the next major version of AI Video Studio, after [v1.0.0](https://github.com/06pratyush/ai-video-pipeline/releases/tag/v1.0.0).**
 v1 described the pipeline; v2 is the version that renders a finished, consistent, smooth video on an
 8 GB laptop GPU. Everything below was built and verified on an RTX 4060 Laptop (8 GB VRAM, 16 GB RAM).
+
+The current release is **[v2.3.0](https://github.com/06pratyush/ai-video-pipeline/releases/tag/v2.3.0)**. It adds
+a Windows installer that can set up Python for you, lets a failed render pick up where it stopped, and fixes
+**Generate again** reusing old clips. [CHANGELOG.md](CHANGELOG.md) has the full list.
 
 | | v1.0.0 | v2.0 |
 |---|---|---|
